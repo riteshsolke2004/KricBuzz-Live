@@ -37,7 +37,7 @@ export const AssistantPage: React.FC = () => {
     <Stack spacing={3}>
       <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" alignItems={{ md: 'center' }} spacing={2}>
         <Box>
-          <Stack direction="row" spacing={1} alignItems="center">
+          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
             <Bot size={26} color={BRAND_COLORS.green} />
             <Typography variant="h4" fontWeight={800} color="secondary.main">
               AI Cricket Assistant
@@ -65,7 +65,7 @@ export const AssistantPage: React.FC = () => {
           label="Select Match Context"
           value={selectedMatchId}
           onChange={(e) => setSelectedMatchId(e.target.value)}
-          sx={{ minWidth: 300, bgcolor: '#FFFFFF' }}
+          sx={{ minWidth: { xs: 0, md: 300 }, width: { xs: '100%', md: 'auto' }, bgcolor: '#FFFFFF' }}
         >
           {matches.map((m) => (
             <MenuItem key={m.id} value={m.id}>

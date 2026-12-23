@@ -39,6 +39,8 @@ SAMPLE_CURRENT_MATCHES = {
             "venue": "Narendra Modi Stadium, Ahmedabad",
             "dateTimeGMT": "2026-12-23T13:30:00",
             "teams": ["India", "England"],
+            "tossWinner": "India",
+            "tossChoice": "bowl",
             "teamInfo": [
                 {"name": "India", "shortname": "IND", "img": "https://example.com/ind.png"},
                 {"name": "England", "shortname": "ENG", "img": "https://example.com/eng.png"},
@@ -91,6 +93,21 @@ SAMPLE_SCORECARD = {
 }
 
 
+SAMPLE_MATCH_INFO = {
+    "status": "success",
+    "info": {"hitsToday": 13, "hitsUsed": 1, "hitsLimit": 100},
+    "data": {
+        **SAMPLE_CURRENT_MATCHES["data"][0],
+        "tossWinner": "india",
+        "tossChoice": "bowl",
+        "matchWinner": None,
+        "hasSquad": False,
+        "fantasyEnabled": True,
+        "bbbEnabled": False,
+    },
+}
+
+
 def test_normalize_cricapi_match_and_scorecard():
     norm = normalize_cricapi_match(SAMPLE_CURRENT_MATCHES["data"][0])
     assert norm["externalMatchId"] == "ext-match-101"
@@ -105,6 +122,9 @@ def test_normalize_cricapi_match_and_scorecard():
     assert norm["currentScore"]["runsRequired"] == 28
     assert norm["isSimulated"] is False
     assert norm["dataSource"] == "LIVE_API"
+    assert norm["tossWinner"] == "India"
+    assert norm["tossDecision"] == "FIELD"
+    assert norm["tossText"] == "India won the toss and elected to field"
 
     sc = normalize_cricapi_scorecard({"_id": "cricapi-ext-match-101", **norm}, SAMPLE_SCORECARD["data"])
     assert len(sc["innings"]) == 2
@@ -120,11 +140,13 @@ def test_sync_quota_dedup_and_admin_guard():
     orig_db, orig_key, orig_budget = s.mongodb_db, s.cricketdata_api_key, s.cricketdata_daily_budget
     s.mongodb_db = test_db
     s.cricketdata_api_key = "fake-key-for-mock-test"
-    s.cricketdata_daily_budget = 2
+    s.cricketdata_daily_budget = 3
 
     def _handler(request: httpx.Request) -> httpx.Response:
         if "currentMatches" in str(request.url):
             return httpx.Response(200, json=SAMPLE_CURRENT_MATCHES)
+        if "match_info" in str(request.url):
+            return httpx.Response(200, json=SAMPLE_MATCH_INFO)
         if "match_scorecard" in str(request.url):
             return httpx.Response(200, json=SAMPLE_SCORECARD)
         return httpx.Response(404, json={"status": "failure", "reason": "not found"})
@@ -175,10 +197,18 @@ def test_sync_quota_dedup_and_admin_guard():
 
                     res2 = await sync_match_details(db, match_id, include_bbb=False, provider=prov)
                     assert res2["scorecardSynced"] is True
-                    assert res2["status"]["hitsUsed"] == 2
+                    assert res2["status"]["hitsUsed"] == 3
                     assert res2["status"]["remainingBudget"] == 0
+                    # Derived players from scorecard should populate squads when team players are empty
+                    assert "Virat Kohli" in res2["match"]["teamA"]["players"]
+                    assert "Jos Buttler" in res2["match"]["teamB"]["players"]
 
-                    # 3rd call MUST be blocked by daily budget guard (never hits network)
+                    # sync_match_squads MUST refuse to waste 10 hits when hasSquad is False
+                    from app.services.live_sync_service import sync_match_squads
+                    with pytest.raises(CricketDataError, match="hasSquad: false"):
+                        await sync_match_squads(db, match_id, provider=prov)
+
+                    # Budget exhausted call MUST be blocked before hitting network
                     with pytest.raises(CricketDataError, match="budget reached"):
                         await sync_current_matches(db, provider=prov)
 
@@ -198,7 +228,7 @@ def test_sync_quota_dedup_and_admin_guard():
             # Clean up usage doc verification
             a_tok = client.post("/api/auth/login", json={"email": "cdadmin@cricketlive-test.com", "password": "AdminPass123!"}).json()["accessToken"]
             st = client.get("/api/admin/live-feed/status", headers={"Authorization": f"Bearer {a_tok}"}).json()
-            assert st["hitsUsed"] == 2
+            assert st["hitsUsed"] == 3
             assert st["syncedMatchCount"] == 1
         finally:
             async def _cleanup():

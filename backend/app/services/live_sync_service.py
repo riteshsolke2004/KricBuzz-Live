@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from uuid import uuid4
 
 from motor.motor_asyncio import AsyncIOMotorDatabase
@@ -92,6 +92,8 @@ async def sync_current_matches(
                         "currentInnings": norm["currentInnings"],
                         "battingTeam": norm["battingTeam"],
                         "bowlingTeam": norm["bowlingTeam"],
+                        "tossWinner": norm.get("tossWinner") or existing.get("tossWinner"),
+                        "tossDecision": norm.get("tossDecision") or existing.get("tossDecision"),
                         "target": norm["target"],
                         "result": norm["result"],
                         "winner": norm["winner"],
@@ -147,6 +149,109 @@ async def sync_current_matches(
     }
 
 
+async def sync_match_info(
+    db: AsyncIOMotorDatabase,
+    match_id: str,
+    provider: Optional[CricketDataProvider] = None,
+) -> Dict[str, Any]:
+    """
+    Fetch complete match metadata (`/match_info`, 1 API hit):
+    toss winner & choice, match winner, venue, status, hasSquad, fantasyEnabled, bbbEnabled.
+    """
+    doc = await get_match_or_404(db, match_id)
+    ext_id = doc.get("externalMatchId")
+    if not ext_id:
+        raise CricketDataError("This match is a simulated match and manages info locally.")
+
+    prov = provider or CricketDataProvider()
+    raw_info, _info = await prov.fetch_match_info(db, ext_id)
+    norm = normalize_cricapi_match(raw_info)
+    now = datetime.now(timezone.utc)
+
+    # Preserve existing player squads if already populated
+    team_a = {**norm["teamA"], "players": doc["teamA"].get("players") or []}
+    team_b = {**norm["teamB"], "players": doc["teamB"].get("players") or []}
+
+    winner = raw_info.get("matchWinner") or norm.get("winner") or doc.get("winner")
+    updates: Dict[str, Any] = {
+        "title": norm["title"],
+        "seriesId": norm.get("seriesId"),
+        "teamA": team_a,
+        "teamB": team_b,
+        "venue": norm["venue"],
+        "matchFormat": norm["matchFormat"],
+        "totalOvers": norm["totalOvers"],
+        "scheduledAt": norm["scheduledAt"],
+        "status": norm["status"],
+        "currentInnings": norm["currentInnings"],
+        "battingTeam": norm["battingTeam"],
+        "bowlingTeam": norm["bowlingTeam"],
+        "tossWinner": norm.get("tossWinner") or doc.get("tossWinner"),
+        "tossDecision": norm.get("tossDecision") or doc.get("tossDecision"),
+        "hasSquad": norm.get("hasSquad"),
+        "fantasyEnabled": norm.get("fantasyEnabled"),
+        "bbbEnabled": norm.get("bbbEnabled"),
+        "target": norm["target"],
+        "result": norm.get("result") or doc.get("result"),
+        "winner": winner,
+        "currentScore": norm["currentScore"],
+        "inningsSummary": norm["inningsSummary"],
+        "infoSyncedAt": now,
+        "lastSyncedAt": now,
+        "updatedAt": now,
+    }
+    await db.matches.update_one({"_id": match_id}, {"$set": updates})
+    updated_doc = await db.matches.find_one({"_id": match_id})
+    summary = serialize_match_summary(updated_doc)
+
+    await ws_manager.broadcast_match_event(
+        match_id,
+        {
+            "type": "match_status",
+            "matchId": match_id,
+            "sequenceNumber": summary["lastSequenceNumber"],
+            "data": summary,
+        },
+    )
+    return {
+        "match": summary,
+        "status": await get_live_feed_status(db),
+    }
+
+
+def _derive_players_from_scorecard(match_doc: Dict[str, Any], snapshot: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    team_a = dict(match_doc["teamA"])
+    team_b = dict(match_doc["teamB"])
+
+    def _collect(t_name: str) -> List[str]:
+        seen = set()
+        names: List[str] = []
+        for inn in snapshot.get("innings") or []:
+            if inn.get("battingTeam", "").lower() == t_name.lower():
+                for b in inn.get("batting") or []:
+                    n = b.get("name")
+                    if n and n not in seen:
+                        seen.add(n)
+                        names.append(n)
+            if inn.get("bowlingTeam", "").lower() == t_name.lower():
+                for bw in inn.get("bowling") or []:
+                    n = bw.get("name")
+                    if n and n not in seen:
+                        seen.add(n)
+                        names.append(n)
+        return names
+
+    if not team_a.get("players"):
+        derived_a = _collect(team_a["name"])
+        if derived_a:
+            team_a["players"] = derived_a
+    if not team_b.get("players"):
+        derived_b = _collect(team_b["name"])
+        if derived_b:
+            team_b["players"] = derived_b
+    return team_a, team_b
+
+
 async def sync_match_details(
     db: AsyncIOMotorDatabase,
     match_id: str,
@@ -163,6 +268,23 @@ async def sync_match_details(
         raise CricketDataError("This match is a simulated match and has no external CricketData.org ID.")
 
     prov = provider or CricketDataProvider()
+    # Fetch match_info first if we haven't pulled toss/metadata yet (1 hit)
+    if not doc.get("infoSyncedAt"):
+        try:
+            raw_info, _ = await prov.fetch_match_info(db, ext_id)
+            norm_info = normalize_cricapi_match(raw_info)
+            doc = {
+                **doc,
+                "tossWinner": norm_info.get("tossWinner") or doc.get("tossWinner"),
+                "tossDecision": norm_info.get("tossDecision") or doc.get("tossDecision"),
+                "hasSquad": norm_info.get("hasSquad"),
+                "fantasyEnabled": norm_info.get("fantasyEnabled"),
+                "bbbEnabled": norm_info.get("bbbEnabled"),
+                "winner": raw_info.get("matchWinner") or norm_info.get("winner") or doc.get("winner"),
+            }
+        except CricketDataError as exc:
+            logger.warning("Pre-scorecard match_info skipped for %s: %s", match_id, exc)
+
     sc_raw, _info = await prov.fetch_match_scorecard(db, ext_id)
     now = datetime.now(timezone.utc)
     snapshot = normalize_cricapi_scorecard(doc, sc_raw)
@@ -171,7 +293,22 @@ async def sync_match_details(
         "lastSyncedAt": now,
         "updatedAt": now,
     }
+    if doc.get("tossWinner"):
+        updates["tossWinner"] = doc["tossWinner"]
+    if doc.get("tossDecision"):
+        updates["tossDecision"] = doc["tossDecision"]
+    if doc.get("hasSquad") is not None:
+        updates["hasSquad"] = doc["hasSquad"]
+    if doc.get("fantasyEnabled") is not None:
+        updates["fantasyEnabled"] = doc["fantasyEnabled"]
+    if doc.get("bbbEnabled") is not None:
+        updates["bbbEnabled"] = doc["bbbEnabled"]
+    if doc.get("winner"):
+        updates["winner"] = doc["winner"]
     if snapshot:
+        team_a, team_b = _derive_players_from_scorecard(doc, snapshot)
+        updates["teamA"] = team_a
+        updates["teamB"] = team_b
         updates["externalScoreSnapshot"] = snapshot
         updates["currentScore"] = snapshot["currentScore"]
         updates["inningsSummary"] = snapshot["inningsSummary"]
@@ -182,6 +319,10 @@ async def sync_match_details(
         updates["currentBowler"] = snapshot["currentBowler"]
         updates["target"] = snapshot["target"]
         updates["status"] = snapshot["status"]
+        if snapshot.get("tossWinner"):
+            updates["tossWinner"] = snapshot["tossWinner"]
+        if snapshot.get("tossDecision"):
+            updates["tossDecision"] = snapshot["tossDecision"]
         if snapshot.get("result"):
             updates["result"] = snapshot["result"]
 
@@ -265,6 +406,69 @@ async def sync_match_details(
         "match": summary,
         "scorecardSynced": bool(snapshot),
         "bbbAdded": bbb_added,
+        "status": await get_live_feed_status(db),
+    }
+
+
+async def sync_match_squads(
+    db: AsyncIOMotorDatabase,
+    match_id: str,
+    provider: Optional[CricketDataProvider] = None,
+) -> Dict[str, Any]:
+    """
+    Fetch full squads for a real CricketData.org match.
+    IMPORTANT: `/match_squad` costs ~10 hits on CricAPI, so we ALWAYS verify `hasSquad`
+    via `/match_info` (1 hit) first and abort cleanly if CricAPI reports `hasSquad: false`.
+    """
+    doc = await get_match_or_404(db, match_id)
+    ext_id = doc.get("externalMatchId")
+    if not ext_id:
+        raise CricketDataError("This match is a simulated match and already manages squads locally.")
+
+    prov = provider or CricketDataProvider()
+
+    # Guard against wasting 10 hits when CricAPI doesn't publish squads for this match!
+    has_squad = doc.get("hasSquad")
+    if has_squad is None:
+        await sync_match_info(db, match_id, provider=prov)
+        doc = await get_match_or_404(db, match_id)
+        has_squad = doc.get("hasSquad")
+
+    if has_squad is False:
+        raise CricketDataError(
+            "CricketData.org reports no squad data is available for this match (hasSquad: false). "
+            "Skipped /match_squad to save 10 free-tier API hits. Use Sync Scorecard instead once play begins."
+        )
+
+    squad_data, _info = await prov.fetch_match_squad(db, ext_id)
+    team_a = dict(doc["teamA"])
+    team_b = dict(doc["teamB"])
+
+    for entry in squad_data:
+        t_name = (entry.get("teamName") or "").strip().lower()
+        players = [
+            str(p.get("name")).strip()
+            for p in (entry.get("players") or [])
+            if p.get("name")
+        ]
+        if not players:
+            continue
+        if t_name == team_a["name"].lower() or (entry.get("shortname") or "").upper() == team_a["shortName"].upper():
+            team_a["players"] = players
+        elif t_name == team_b["name"].lower() or (entry.get("shortname") or "").upper() == team_b["shortName"].upper():
+            team_b["players"] = players
+
+    now = datetime.now(timezone.utc)
+    await db.matches.update_one(
+        {"_id": match_id},
+        {"$set": {"teamA": team_a, "teamB": team_b, "lastSyncedAt": now, "updatedAt": now}},
+    )
+    updated_doc = await db.matches.find_one({"_id": match_id})
+    summary = serialize_match_summary(updated_doc)
+    return {
+        "match": summary,
+        "teamAPlayers": len(team_a.get("players", [])),
+        "teamBPlayers": len(team_b.get("players", [])),
         "status": await get_live_feed_status(db),
     }
 

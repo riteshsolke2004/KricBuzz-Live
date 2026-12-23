@@ -21,6 +21,7 @@ import {
 } from '@mui/material';
 import { Bot, Eye, EyeOff, MessageSquare, Radio, ShieldCheck, Target, Trophy } from 'lucide-react';
 import { Link as RouterLink, Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { BrandLogo } from '../components/BrandLogo';
 import { useAuth } from '../context/AuthContext';
 import { useNotification } from '../context/NotificationContext';
 import { api, extractErrorMessage } from '../services/api';
@@ -40,26 +41,9 @@ const AuthBrandPanel: React.FC<{ heading: string; subheading: string }> = ({ hea
     }}
   >
     <Box>
-      <Stack direction="row" spacing={1.25} alignItems="center" sx={{ mb: 4 }}>
-        <Box
-          sx={{
-            width: 36,
-            height: 36,
-            borderRadius: '10px',
-            background: `linear-gradient(135deg, ${BRAND_COLORS.green} 0%, ${BRAND_COLORS.greenGlow} 100%)`,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            fontWeight: 900,
-            color: BRAND_COLORS.navyDark,
-          }}
-        >
-          CL
-        </Box>
-        <Typography variant="h6" fontWeight={800}>
-          Cricket<span style={{ color: BRAND_COLORS.greenGlow }}>Live</span>
-        </Typography>
-      </Stack>
+      <Box sx={{ mb: 4 }}>
+        <BrandLogo size={40} />
+      </Box>
 
       <Typography variant="h4" fontWeight={800} sx={{ mb: 1.5, lineHeight: 1.2 }}>
         {heading}
@@ -112,7 +96,7 @@ export const LoginPage: React.FC = () => {
   const { notify } = useNotification();
   const navigate = useNavigate();
   const location = useLocation();
-  const from = (location.state as { from?: string } | null)?.from || '/';
+  const from = (location.state as { from?: string } | null)?.from || '/home';
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -122,7 +106,7 @@ export const LoginPage: React.FC = () => {
 
   // Redirect already signed-in users away from Login
   if (!loading && isAuthenticated) {
-    return <Navigate to={isAdmin && from === '/' ? '/admin' : from} replace />;
+    return <Navigate to={isAdmin && from === '/home' ? '/admin' : from} replace />;
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -136,7 +120,7 @@ export const LoginPage: React.FC = () => {
     try {
       const user = await login(email.trim(), password);
       notify(`Welcome back, ${user.username}!`, 'success');
-      navigate(user.role === 'ADMIN' && from === '/' ? '/admin' : from, { replace: true });
+      navigate(user.role === 'ADMIN' && from === '/home' ? '/admin' : from, { replace: true });
     } catch (err) {
       setError(extractErrorMessage(err, 'Invalid email or password.'));
     } finally {
@@ -253,7 +237,7 @@ export const SignupPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
 
   if (!loading && isAuthenticated) {
-    return <Navigate to="/" replace />;
+    return <Navigate to="/home" replace />;
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -280,7 +264,7 @@ export const SignupPage: React.FC = () => {
         email: form.email.trim(),
       });
       notify(`Account created! Welcome, ${user.username}.`, 'success');
-      navigate('/');
+      navigate('/home');
     } catch (err) {
       setError(extractErrorMessage(err, 'Registration failed.'));
     } finally {

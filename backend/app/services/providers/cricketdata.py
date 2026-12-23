@@ -18,7 +18,12 @@ import httpx
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.core.config import get_settings
-from app.services.cricket_engine import DEFAULT_OVERS_BY_FORMAT, calc_run_rate, calc_strike_rate
+from app.services.cricket_engine import (
+    DEFAULT_OVERS_BY_FORMAT,
+    calc_run_rate,
+    calc_strike_rate,
+    format_toss_text,
+)
 
 logger = logging.getLogger("cricketlive.cricketdata")
 
@@ -91,6 +96,34 @@ def _match_inning_team(inning_label: str, team_a_name: str, team_b_name: str) ->
         return team_b_name
 
     return cleaned or team_a_name
+
+
+def _canonical_team_name(raw_name: Optional[str], team_a_name: str, team_b_name: str) -> Optional[str]:
+    val = (raw_name or "").strip()
+    if not val:
+        return None
+    low = val.lower()
+    if low == team_a_name.lower() or team_a_name.lower() in low:
+        return team_a_name
+    if low == team_b_name.lower() or team_b_name.lower() in low:
+        return team_b_name
+    return val.title() if val.islower() else val
+
+
+def _parse_toss(
+    raw: Dict[str, Any],
+    team_a_name: str = "",
+    team_b_name: str = "",
+) -> Tuple[Optional[str], Optional[str]]:
+    winner = _canonical_team_name(raw.get("tossWinner"), team_a_name, team_b_name) if (team_a_name or team_b_name) else ((raw.get("tossWinner") or "").strip() or None)
+    raw_choice = (raw.get("tossChoice") or "").strip().lower()
+    if raw_choice in ("bowl", "field", "bowling", "fielding"):
+        decision = "FIELD"
+    elif raw_choice in ("bat", "batting"):
+        decision = "BAT"
+    else:
+        decision = None
+    return winner, decision
 
 
 def normalize_cricapi_match(raw: Dict[str, Any]) -> Dict[str, Any]:
@@ -214,8 +247,14 @@ def normalize_cricapi_match(raw: Dict[str, Any]) -> Dict[str, Any]:
                 winner = t_name
                 break
 
+    toss_winner, toss_decision = _parse_toss(raw, team_a["name"], team_b["name"])
+    has_squad = raw.get("hasSquad") if isinstance(raw.get("hasSquad"), bool) else None
+    fantasy_enabled = raw.get("fantasyEnabled") if isinstance(raw.get("fantasyEnabled"), bool) else None
+    bbb_enabled = raw.get("bbbEnabled") if isinstance(raw.get("bbbEnabled"), bool) else None
+
     return {
         "externalMatchId": ext_id,
+        "seriesId": raw.get("series_id"),
         "title": (raw.get("name") or f"{team_a['name']} vs {team_b['name']}").strip(),
         "teamA": team_a,
         "teamB": team_b,
@@ -228,6 +267,12 @@ def normalize_cricapi_match(raw: Dict[str, Any]) -> Dict[str, Any]:
         "currentInnings": current_innings,
         "battingTeam": bat_team,
         "bowlingTeam": bowl_team,
+        "tossWinner": toss_winner,
+        "tossDecision": toss_decision,
+        "tossText": format_toss_text(toss_winner, toss_decision),
+        "hasSquad": has_squad,
+        "fantasyEnabled": fantasy_enabled,
+        "bbbEnabled": bbb_enabled,
         "target": target,
         "result": status_text if ended else None,
         "winner": winner,
@@ -336,6 +381,7 @@ def normalize_cricapi_scorecard(
             "overs": overs_str,
             "runRate": calc_run_rate(runs, legal_balls),
         }
+        not_out_batters = [b["name"] for b in batting_lines if not b["isOut"]]
         innings_out.append({
             "innings": i + 1,
             "battingTeam": bat_team,
@@ -358,8 +404,8 @@ def normalize_cricapi_scorecard(
             "currentOverBalls": [],
             "recentOverBalls": [],
             "lastOverCompleted": legal_balls > 0 and legal_balls % 6 == 0,
-            "striker": next((b["name"] for b in batting_lines if not b["isOut"]), None),
-            "nonStriker": None,
+            "striker": not_out_batters[0] if len(not_out_batters) > 0 else None,
+            "nonStriker": not_out_batters[1] if len(not_out_batters) > 1 else None,
             "currentBowler": bowling_lines[-1]["name"] if bowling_lines else None,
             "isAllOut": wickets >= 10,
             "isOversComplete": legal_balls >= total_overs * 6,
@@ -368,6 +414,10 @@ def normalize_cricapi_scorecard(
 
     if not innings_out:
         return {}
+
+    sc_toss_winner, sc_toss_decision = _parse_toss(api_data, team_a_name, team_b_name)
+    toss_winner = sc_toss_winner or match_doc.get("tossWinner")
+    toss_decision = sc_toss_decision or match_doc.get("tossDecision")
 
     active = innings_out[-1]
     return {
@@ -379,6 +429,9 @@ def normalize_cricapi_scorecard(
         "venue": match_doc.get("venue"),
         "isSimulated": False,
         "dataSource": "LIVE_API",
+        "tossWinner": toss_winner,
+        "tossDecision": toss_decision,
+        "tossText": format_toss_text(toss_winner, toss_decision),
         "currentInnings": active["innings"],
         "battingTeam": active["battingTeam"],
         "bowlingTeam": active["bowlingTeam"],
@@ -433,8 +486,16 @@ async def _record_quota_result(
     error: Optional[str] = None,
 ) -> None:
     now = datetime.now(timezone.utc)
+    # Use CricAPI's ACTUAL hitsUsed from response info (e.g., match_squad costs 10 hits, match_info costs 1!)
+    actual_cost = 1
+    if info and info.get("hitsUsed") is not None:
+        try:
+            actual_cost = max(1, int(info["hitsUsed"]))
+        except Exception:
+            actual_cost = 1
+
     update: Dict[str, Any] = {
-        "$inc": {"hitsUsed": 1},
+        "$inc": {"hitsUsed": actual_cost},
         "$set": {"lastSyncAt": now, "lastError": error},
         "$setOnInsert": {"createdAt": now},
     }
@@ -486,6 +547,10 @@ class CricketDataProvider:
         payload = await self._request(db, "currentMatches", {"offset": offset})
         return payload.get("data") or [], payload.get("info") or {}
 
+    async def fetch_match_info(self, db: AsyncIOMotorDatabase, external_match_id: str) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        payload = await self._request(db, "match_info", {"id": external_match_id})
+        return payload.get("data") or {}, payload.get("info") or {}
+
     async def fetch_match_scorecard(self, db: AsyncIOMotorDatabase, external_match_id: str) -> Tuple[Dict[str, Any], Dict[str, Any]]:
         payload = await self._request(db, "match_scorecard", {"id": external_match_id})
         return payload.get("data") or {}, payload.get("info") or {}
@@ -493,3 +558,7 @@ class CricketDataProvider:
     async def fetch_match_bbb(self, db: AsyncIOMotorDatabase, external_match_id: str) -> Tuple[Dict[str, Any], Dict[str, Any]]:
         payload = await self._request(db, "match_bbb", {"id": external_match_id})
         return payload.get("data") or {}, payload.get("info") or {}
+
+    async def fetch_match_squad(self, db: AsyncIOMotorDatabase, external_match_id: str) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+        payload = await self._request(db, "match_squad", {"id": external_match_id})
+        return payload.get("data") or [], payload.get("info") or {}

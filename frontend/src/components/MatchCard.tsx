@@ -1,6 +1,6 @@
 import React from 'react';
 import { Avatar, Box, Card, CardActionArea, CardContent, Chip, Stack, Typography } from '@mui/material';
-import { ArrowRight, Calendar, MapPin, Trophy } from 'lucide-react';
+import { ArrowRight, Calendar, Coins, MapPin, Trophy } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { BRAND_COLORS } from '../theme/theme';
 import type { MatchSummary } from '../types';
@@ -250,12 +250,22 @@ export const MatchCard: React.FC<{ match: MatchSummary }> = ({ match }) => {
             )}
           </Box>
 
-          {/* Venue */}
-          <Stack direction="row" spacing={0.6} alignItems="center">
-            <MapPin size={12} color="#94A3B8" />
-            <Typography variant="caption" color="text.secondary" noWrap sx={{ fontSize: '0.71rem' }}>
-              {match.venue}
-            </Typography>
+          {/* Venue & Toss */}
+          <Stack spacing={0.45}>
+            {match.tossText && (
+              <Stack direction="row" spacing={0.6} alignItems="center">
+                <Coins size={12} color={BRAND_COLORS.gold} style={{ flexShrink: 0 }} />
+                <Typography variant="caption" noWrap sx={{ fontSize: '0.7rem', fontWeight: 600, color: '#92400E' }}>
+                  {match.tossText}
+                </Typography>
+              </Stack>
+            )}
+            <Stack direction="row" spacing={0.6} alignItems="center">
+              <MapPin size={12} color="#94A3B8" />
+              <Typography variant="caption" color="text.secondary" noWrap sx={{ fontSize: '0.71rem' }}>
+                {match.venue}
+              </Typography>
+            </Stack>
           </Stack>
         </CardContent>
       </CardActionArea>

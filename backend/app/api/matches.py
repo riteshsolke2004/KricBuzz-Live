@@ -86,7 +86,7 @@ async def create_match(
 
     first_bat = payload.teamA.name
     if payload.tossWinner:
-        if payload.tossWinner == payload.teamA.name and payload.tossDecision == "BOWL":
+        if payload.tossWinner == payload.teamA.name and payload.tossDecision in ("BOWL", "FIELD"):
             first_bat = payload.teamB.name
         elif payload.tossWinner == payload.teamB.name and payload.tossDecision == "BAT":
             first_bat = payload.teamB.name
@@ -155,6 +155,8 @@ async def update_match(
         "totalOvers",
         "battingTeam",
         "bowlingTeam",
+        "tossWinner",
+        "tossDecision",
         "striker",
         "nonStriker",
         "currentBowler",

@@ -68,6 +68,9 @@ export interface MatchSummary {
   striker: string | null;
   nonStriker: string | null;
   currentBowler: string | null;
+  tossWinner?: string | null;
+  tossDecision?: 'BAT' | 'BOWL' | 'FIELD' | null;
+  tossText?: string | null;
   target: number | null;
   result: string | null;
   winner: string | null;
@@ -77,6 +80,10 @@ export interface MatchSummary {
   isSimulated: boolean;
   dataSource?: 'SIMULATED' | 'LIVE_API';
   externalMatchId?: string | null;
+  hasSquad?: boolean | null;
+  fantasyEnabled?: boolean | null;
+  bbbEnabled?: boolean | null;
+  infoSyncedAt?: string | null;
   lastSyncedAt?: string | null;
   createdAt?: string;
   updatedAt?: string;
@@ -179,6 +186,9 @@ export interface Scorecard {
   venue: string;
   isSimulated: boolean;
   dataSource?: 'SIMULATED' | 'LIVE_API';
+  hasSquad?: boolean | null;
+  fantasyEnabled?: boolean | null;
+  bbbEnabled?: boolean | null;
   lastSyncedAt?: string | null;
   currentInnings: number;
   battingTeam: string;
@@ -186,6 +196,9 @@ export interface Scorecard {
   striker: string | null;
   nonStriker: string | null;
   currentBowler: string | null;
+  tossWinner?: string | null;
+  tossDecision?: 'BAT' | 'BOWL' | 'FIELD' | null;
+  tossText?: string | null;
   target: number | null;
   lastSequenceNumber: number;
   result: string | null;

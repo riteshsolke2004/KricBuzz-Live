@@ -4,6 +4,10 @@ import {
   Box,
   Button,
   Chip,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   Divider,
   FormControlLabel,
   Grid2,
@@ -74,9 +78,12 @@ export const AdminDashboardPage: React.FC = () => {
   const [extrasType, setExtrasType] = useState<ExtrasType>('NONE');
   const [extrasRuns, setExtrasRuns] = useState<number>(0);
   const [isWicket, setIsWicket] = useState<boolean>(false);
-  const [dismissalType, setDismissalType] = useState<DismissalType>('CAUGHT');
+  const [dismissalType, setDismissalType] = useState<DismissalType>('BOWLED');
   const [playerOut, setPlayerOut] = useState<string>('');
+  const [fielder, setFielder] = useState<string>('');
   const [newBatter, setNewBatter] = useState<string>('');
+  const [wicketDialogOpen, setWicketDialogOpen] = useState<boolean>(false);
+  const [wicketRuns, setWicketRuns] = useState<number>(0);
   const [striker, setStriker] = useState<string>('');
   const [nonStriker, setNonStriker] = useState<string>('');
   const [bowler, setBowler] = useState<string>('');
@@ -95,7 +102,11 @@ export const AdminDashboardPage: React.FC = () => {
     matchFormat: 'T20' as MatchFormat,
     totalOvers: 20,
     scheduledAt: new Date(Date.now() + 3600000).toISOString().slice(0, 16),
+    tossWinner: 'India',
+    tossDecision: 'BAT' as 'BAT' | 'FIELD',
   });
+  const [simTossWinner, setSimTossWinner] = useState<string>('');
+  const [simTossDecision, setSimTossDecision] = useState<'BAT' | 'FIELD'>('BAT');
 
   const loadMatches = useCallback(async () => {
     try {
@@ -120,6 +131,8 @@ export const AdminDashboardPage: React.FC = () => {
       setNonStriker(data.nonStriker || '');
       setBowler(data.currentBowler || '');
       setPlayerOut(data.striker || '');
+      setSimTossWinner(data.tossWinner || '');
+      setSimTossDecision(data.tossDecision === 'BOWL' || data.tossDecision === 'FIELD' ? 'FIELD' : 'BAT');
     } catch {
       // Soft fail
     }
@@ -157,6 +170,34 @@ export const AdminDashboardPage: React.FC = () => {
         : selectedMatch.teamB
       : selectedMatch?.teamB;
 
+  const activeInn = scorecard?.innings?.[scorecard.innings.length - 1];
+  const dismissedNames = new Set(
+    (activeInn?.batting || []).filter((b) => b.isOut).map((b) => b.name)
+  );
+  const availableNewBatters = (battingTeamObj?.players || []).filter(
+    (p) => !dismissedNames.has(p) && p !== striker && p !== nonStriker
+  );
+
+  const needsFielder = (t: DismissalType) =>
+    t === 'CAUGHT' || t === 'RUN_OUT' || t === 'STUMPED';
+
+  const formatDismissalPreview = (
+    t: DismissalType,
+    outName: string,
+    fld: string,
+    bwl: string
+  ) => {
+    const p = outName || 'Batter';
+    const b = bwl || 'Bowler';
+    if (t === 'BOWLED') return `${p} b ${b}`;
+    if (t === 'LBW') return `${p} lbw b ${b}`;
+    if (t === 'CAUGHT') return fld ? `${p} c ${fld} b ${b}` : `${p} c & b ${b}`;
+    if (t === 'STUMPED') return fld ? `${p} st ${fld} b ${b}` : `${p} st b ${b}`;
+    if (t === 'HIT_WICKET') return `${p} hit wicket b ${b}`;
+    if (t === 'RUN_OUT') return fld ? `${p} run out (${fld})` : `${p} run out`;
+    return `${p} out`;
+  };
+
   const handleAction = async (fn: () => Promise<void>, successMsg: string) => {
     setBusy(true);
     try {
@@ -185,6 +226,7 @@ export const AdminDashboardPage: React.FC = () => {
           isWicket,
           dismissalType: isWicket ? dismissalType : null,
           playerOut: isWicket ? playerOut || striker : null,
+          fielder: isWicket && needsFielder(dismissalType) && fielder ? fielder : null,
         },
         batsman: striker || undefined,
         nonStriker: nonStriker || undefined,
@@ -197,8 +239,11 @@ export const AdminDashboardPage: React.FC = () => {
       setNonStriker(data.scorecard.nonStriker || '');
       setBowler(data.scorecard.currentBowler || '');
       setPlayerOut(data.scorecard.striker || '');
+      setFielder('');
       setNewBatter('');
+      setWicketRuns(0);
       setIsWicket(false);
+      setWicketDialogOpen(false);
       setExtrasType('NONE');
       setExtrasRuns(0);
       notify(
@@ -217,17 +262,44 @@ export const AdminDashboardPage: React.FC = () => {
   };
 
   const handleQuickOutcome = (r: number, ext: ExtrasType = 'NONE', wkt = false) => {
+    if (wkt) {
+      setPlayerOut(striker || '');
+      setFielder('');
+      setNewBatter('');
+      setWicketRuns(0);
+      setWicketDialogOpen(true);
+      return;
+    }
     simulateBall({
       runs: r,
       extras: { type: ext, runs: ext === 'NONE' ? 0 : 1 },
       wicket: {
-        isWicket: wkt,
-        dismissalType: wkt ? 'CAUGHT' : null,
-        playerOut: wkt ? striker || undefined : null,
+        isWicket: false,
+        dismissalType: null,
+        playerOut: null,
+        fielder: null,
       },
       batsman: striker || undefined,
       nonStriker: nonStriker || undefined,
       bowler: bowler || undefined,
+    });
+  };
+
+  const handleConfirmWicket = () => {
+    const allowedRuns = dismissalType === 'RUN_OUT' ? wicketRuns : 0;
+    simulateBall({
+      runs: allowedRuns,
+      extras: { type: 'NONE', runs: 0 },
+      wicket: {
+        isWicket: true,
+        dismissalType,
+        playerOut: playerOut || striker || undefined,
+        fielder: needsFielder(dismissalType) && fielder ? fielder : null,
+      },
+      batsman: striker || undefined,
+      nonStriker: nonStriker || undefined,
+      bowler: bowler || undefined,
+      newBatter: newBatter || undefined,
     });
   };
 
@@ -257,6 +329,8 @@ export const AdminDashboardPage: React.FC = () => {
         matchFormat: newMatch.matchFormat,
         totalOvers: Number(newMatch.totalOvers),
         scheduledAt: new Date(newMatch.scheduledAt).toISOString(),
+        tossWinner: newMatch.tossWinner || newMatch.teamAName.trim(),
+        tossDecision: newMatch.tossDecision,
       });
       setSelectedMatchId(data.id);
       setTab(0);
@@ -332,25 +406,77 @@ export const AdminDashboardPage: React.FC = () => {
                   )}
                 </Stack>
 
-                {/* Match Lifecycle Buttons */}
+                {/* Match Toss & Lifecycle Controls */}
                 {selectedMatch && (
-                  <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                    {selectedMatch.status !== 'LIVE' && selectedMatch.status !== 'COMPLETED' && (
+                  <Stack spacing={1.5}>
+                    <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }}>
+                      <TextField
+                        select
+                        size="small"
+                        label="Toss Winner"
+                        value={simTossWinner}
+                        onChange={(e) => setSimTossWinner(e.target.value)}
+                        sx={{ minWidth: 180 }}
+                      >
+                        <MenuItem value="">Not decided</MenuItem>
+                        <MenuItem value={selectedMatch.teamA.name}>{selectedMatch.teamA.name}</MenuItem>
+                        <MenuItem value={selectedMatch.teamB.name}>{selectedMatch.teamB.name}</MenuItem>
+                      </TextField>
+                      <TextField
+                        select
+                        size="small"
+                        label="Chose To"
+                        value={simTossDecision}
+                        onChange={(e) => setSimTossDecision(e.target.value as 'BAT' | 'FIELD')}
+                        sx={{ minWidth: 130 }}
+                      >
+                        <MenuItem value="BAT">Bat First</MenuItem>
+                        <MenuItem value="FIELD">Field First</MenuItem>
+                      </TextField>
                       <Button
-                        variant="contained"
-                        color="primary"
-                        startIcon={<Play size={16} />}
-                        disabled={busy}
+                        size="small"
+                        variant="outlined"
+                        disabled={busy || !simTossWinner}
                         onClick={() =>
                           handleAction(
-                            () => api.post(`/api/admin/matches/${selectedMatchId}/start`, {}).then(() => {}),
-                            'Match started — now LIVE!'
+                            () =>
+                              api
+                                .put(`/api/matches/${selectedMatchId}`, {
+                                  tossWinner: simTossWinner,
+                                  tossDecision: simTossDecision,
+                                })
+                                .then(() => {}),
+                            `Toss saved: ${simTossWinner} elected to ${simTossDecision === 'FIELD' ? 'field' : 'bat'}.`
                           )
                         }
                       >
-                        Start / Resume
+                        Save Toss
                       </Button>
-                    )}
+                    </Stack>
+
+                    <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                      {selectedMatch.status !== 'LIVE' && selectedMatch.status !== 'COMPLETED' && (
+                        <Button
+                          variant="contained"
+                          color="primary"
+                          startIcon={<Play size={16} />}
+                          disabled={busy}
+                          onClick={() =>
+                            handleAction(
+                              () =>
+                                api
+                                  .post(`/api/admin/matches/${selectedMatchId}/start`, {
+                                    tossWinner: simTossWinner || undefined,
+                                    tossDecision: simTossWinner ? simTossDecision : undefined,
+                                  })
+                                  .then(() => {}),
+                              'Match started — now LIVE!'
+                            )
+                          }
+                        >
+                          Start / Resume
+                        </Button>
+                      )}
                     {selectedMatch.status === 'LIVE' && (
                       <Button
                         variant="outlined"
@@ -398,6 +524,7 @@ export const AdminDashboardPage: React.FC = () => {
                         Complete Match
                       </Button>
                     )}
+                    </Stack>
                   </Stack>
                 )}
 
@@ -459,32 +586,32 @@ export const AdminDashboardPage: React.FC = () => {
                   <Typography variant="caption" fontWeight={700} color="text.secondary" sx={{ textTransform: 'uppercase', display: 'block', mb: 1 }}>
                     Quick Simulate Delivery
                   </Typography>
-                  <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                    {[
-                      { label: '0 (Dot)', fn: () => handleQuickOutcome(0), color: 'inherit' as const },
-                      { label: '1 Run', fn: () => handleQuickOutcome(1), color: 'primary' as const },
-                      { label: '2 Runs', fn: () => handleQuickOutcome(2), color: 'primary' as const },
-                      { label: '3 Runs', fn: () => handleQuickOutcome(3), color: 'primary' as const },
-                      { label: '4 FOUR', fn: () => handleQuickOutcome(4), color: 'info' as const },
-                      { label: '6 SIX', fn: () => handleQuickOutcome(6), color: 'secondary' as const },
-                      { label: 'WD', fn: () => handleQuickOutcome(0, 'WIDE'), color: 'warning' as const },
-                      { label: 'NB', fn: () => handleQuickOutcome(0, 'NO_BALL'), color: 'warning' as const },
-                      { label: 'B1', fn: () => handleQuickOutcome(0, 'BYE'), color: 'info' as const },
-                      { label: 'LB1', fn: () => handleQuickOutcome(0, 'LEG_BYE'), color: 'info' as const },
-                      { label: 'WICKET', fn: () => handleQuickOutcome(0, 'NONE', true), color: 'error' as const },
-                    ].map((btn) => (
-                      <Button
-                        key={btn.label}
-                        variant={btn.color === 'inherit' ? 'outlined' : 'contained'}
-                        color={btn.color}
-                        disabled={busy || selectedMatch?.status !== 'LIVE'}
-                        onClick={btn.fn}
-                        sx={{ minWidth: 74, fontWeight: 700 }}
-                      >
-                        {btn.label}
-                      </Button>
-                    ))}
-                  </Stack>
+                <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                  {[
+                    { label: '0 (Dot)', fn: () => handleQuickOutcome(0), color: 'inherit' as const },
+                    { label: '1 Run', fn: () => handleQuickOutcome(1), color: 'primary' as const },
+                    { label: '2 Runs', fn: () => handleQuickOutcome(2), color: 'primary' as const },
+                    { label: '3 Runs', fn: () => handleQuickOutcome(3), color: 'primary' as const },
+                    { label: '4 FOUR', fn: () => handleQuickOutcome(4), color: 'info' as const },
+                    { label: '6 SIX', fn: () => handleQuickOutcome(6), color: 'secondary' as const },
+                    { label: 'WD', fn: () => handleQuickOutcome(0, 'WIDE'), color: 'warning' as const },
+                    { label: 'NB', fn: () => handleQuickOutcome(0, 'NO_BALL'), color: 'warning' as const },
+                    { label: 'B1', fn: () => handleQuickOutcome(0, 'BYE'), color: 'info' as const },
+                    { label: 'LB1', fn: () => handleQuickOutcome(0, 'LEG_BYE'), color: 'info' as const },
+                    { label: 'WICKET', fn: () => handleQuickOutcome(0, 'NONE', true), color: 'error' as const },
+                  ].map((btn) => (
+                    <Button
+                      key={btn.label}
+                      variant={btn.color === 'inherit' ? 'outlined' : 'contained'}
+                      color={btn.color}
+                      disabled={busy || selectedMatch?.status !== 'LIVE'}
+                      onClick={btn.fn}
+                      sx={{ minWidth: { xs: 'calc(33.33% - 7px)', sm: 78 }, fontWeight: 700, fontSize: { xs: '0.78rem', sm: '0.84rem' } }}
+                    >
+                      {btn.label}
+                    </Button>
+                  ))}
+                </Stack>
                 </Box>
 
                 <Divider />
@@ -547,48 +674,74 @@ export const AdminDashboardPage: React.FC = () => {
 
                   {isWicket && (
                     <Grid2 container spacing={2} sx={{ mt: 0.5 }}>
-                      <Grid2 size={{ xs: 12, sm: 4 }}>
+                      <Grid2 size={{ xs: 12, sm: 6, md: 3 }}>
                         <TextField
                           select
                           fullWidth
                           size="small"
-                          label="Dismissal"
+                          label="Dismissal Type"
                           value={dismissalType}
-                          onChange={(e) => setDismissalType(e.target.value as DismissalType)}
+                          onChange={(e) => {
+                            const next = e.target.value as DismissalType;
+                            setDismissalType(next);
+                            if (!needsFielder(next)) setFielder('');
+                            if (next !== 'RUN_OUT') setPlayerOut(striker || '');
+                          }}
                         >
                           <MenuItem value="BOWLED">Bowled</MenuItem>
                           <MenuItem value="CAUGHT">Caught</MenuItem>
                           <MenuItem value="LBW">LBW</MenuItem>
-                          <MenuItem value="RUN_OUT">Run Out</MenuItem>
+                          <MenuItem value="RUN_OUT">Run Out (no bowler wkt)</MenuItem>
                           <MenuItem value="STUMPED">Stumped</MenuItem>
                           <MenuItem value="HIT_WICKET">Hit Wicket</MenuItem>
                         </TextField>
                       </Grid2>
-                      <Grid2 size={{ xs: 12, sm: 4 }}>
+                      <Grid2 size={{ xs: 12, sm: 6, md: 3 }}>
                         <TextField
                           select
                           fullWidth
                           size="small"
                           label="Player Out"
                           value={playerOut}
+                          disabled={dismissalType !== 'RUN_OUT' && Boolean(striker)}
                           onChange={(e) => setPlayerOut(e.target.value)}
                         >
                           {[striker, nonStriker].filter(Boolean).map((p) => (
-                            <MenuItem key={p} value={p}>{p}</MenuItem>
+                            <MenuItem key={p} value={p}>
+                              {p}{p === striker ? ' (Striker)' : ' (Non-Striker)'}
+                            </MenuItem>
                           ))}
                         </TextField>
                       </Grid2>
-                      <Grid2 size={{ xs: 12, sm: 4 }}>
+                      <Grid2 size={{ xs: 12, sm: 6, md: 3 }}>
                         <TextField
                           select
                           fullWidth
                           size="small"
-                          label="New Batter (Optional)"
+                          label={dismissalType === 'STUMPED' ? 'Keeper' : 'Fielder'}
+                          value={fielder}
+                          disabled={!needsFielder(dismissalType)}
+                          onChange={(e) => setFielder(e.target.value)}
+                        >
+                          <MenuItem value="">
+                            {dismissalType === 'CAUGHT' ? 'Caught & Bowled (same bowler)' : 'None / Unspecified'}
+                          </MenuItem>
+                          {(bowlingTeamObj?.players || []).map((p) => (
+                            <MenuItem key={p} value={p}>{p}</MenuItem>
+                          ))}
+                        </TextField>
+                      </Grid2>
+                      <Grid2 size={{ xs: 12, sm: 6, md: 3 }}>
+                        <TextField
+                          select
+                          fullWidth
+                          size="small"
+                          label="New Batter"
                           value={newBatter}
                           onChange={(e) => setNewBatter(e.target.value)}
                         >
                           <MenuItem value="">Auto-select next</MenuItem>
-                          {(battingTeamObj?.players || []).map((p) => (
+                          {availableNewBatters.map((p) => (
                             <MenuItem key={p} value={p}>{p}</MenuItem>
                           ))}
                         </TextField>
@@ -772,6 +925,30 @@ export const AdminDashboardPage: React.FC = () => {
                   onChange={(e) => setNewMatch({ ...newMatch, scheduledAt: e.target.value })}
                 />
               </Grid2>
+              <Grid2 size={{ xs: 12, sm: 6, md: 4 }}>
+                <TextField
+                  select
+                  label="Toss Winner"
+                  fullWidth
+                  value={newMatch.tossWinner}
+                  onChange={(e) => setNewMatch({ ...newMatch, tossWinner: e.target.value })}
+                >
+                  <MenuItem value={newMatch.teamAName}>{newMatch.teamAName || 'Team A'}</MenuItem>
+                  <MenuItem value={newMatch.teamBName}>{newMatch.teamBName || 'Team B'}</MenuItem>
+                </TextField>
+              </Grid2>
+              <Grid2 size={{ xs: 12, sm: 6, md: 4 }}>
+                <TextField
+                  select
+                  label="Toss Decision"
+                  fullWidth
+                  value={newMatch.tossDecision}
+                  onChange={(e) => setNewMatch({ ...newMatch, tossDecision: e.target.value as 'BAT' | 'FIELD' })}
+                >
+                  <MenuItem value="BAT">Bat First</MenuItem>
+                  <MenuItem value="FIELD">Field First</MenuItem>
+                </TextField>
+              </Grid2>
             </Grid2>
             <Button type="submit" variant="contained" size="large" disabled={busy} sx={{ mt: 3 }}>
               Create Match
@@ -893,7 +1070,38 @@ export const AdminDashboardPage: React.FC = () => {
                             {m.currentScore.runs}/{m.currentScore.wickets} ({m.currentScore.overs})
                           </TableCell>
                           <TableCell align="right">
-                            <Stack direction="row" spacing={1} justifyContent="flex-end">
+                            <Stack direction="row" spacing={0.75} justifyContent="flex-end" flexWrap="wrap" useFlexGap>
+                              <Button
+                                size="small"
+                                variant="outlined"
+                                disabled={busy}
+                                onClick={() =>
+                                  handleAction(async () => {
+                                    const { data } = await api.post(`/api/admin/live-feed/sync-info/${m.id}`);
+                                    setFeedStatus(data.status);
+                                  }, `Match info (toss, winner, flags) synced for ${m.title} (1 hit).`)
+                                }
+                              >
+                                Sync Info (1 hit)
+                              </Button>
+                              <Button
+                                size="small"
+                                variant="outlined"
+                                disabled={busy || m.hasSquad === false}
+                                title={
+                                  m.hasSquad === false
+                                    ? 'CricketData.org reports hasSquad: false for this match — skipped to save 10 hits.'
+                                    : 'Uses ~10 hits on CricketData.org; checks hasSquad first.'
+                                }
+                                onClick={() =>
+                                  handleAction(async () => {
+                                    const { data } = await api.post(`/api/admin/live-feed/sync-squads/${m.id}`);
+                                    setFeedStatus(data.status);
+                                  }, `Squads synced for ${m.title}.`)
+                                }
+                              >
+                                {m.hasSquad === false ? 'No Squad' : 'Sync Squads (~10)'}
+                              </Button>
                               <Button
                                 size="small"
                                 variant="outlined"
@@ -902,10 +1110,10 @@ export const AdminDashboardPage: React.FC = () => {
                                   handleAction(async () => {
                                     const { data } = await api.post(`/api/admin/live-feed/sync-match/${m.id}`);
                                     setFeedStatus(data.status);
-                                  }, `Scorecard synced for ${m.title} (1 hit).`)
+                                  }, `Scorecard synced for ${m.title}.`)
                                 }
                               >
-                                Sync Scorecard (1 hit)
+                                Sync Scorecard
                               </Button>
                               <Button
                                 size="small"
@@ -926,6 +1134,153 @@ export const AdminDashboardPage: React.FC = () => {
           </Paper>
         </Stack>
       )}
+      {/* Declare Wicket Dialog (opened by Quick WICKET button) */}
+      <Dialog
+        open={wicketDialogOpen}
+        onClose={() => !busy && setWicketDialogOpen(false)}
+        maxWidth="sm"
+        fullWidth
+      >
+        <DialogTitle sx={{ fontWeight: 800, color: BRAND_COLORS.wicketDark }}>
+          Declare Wicket
+        </DialogTitle>
+        <DialogContent dividers>
+          <Stack spacing={2.25} sx={{ pt: 0.5 }}>
+            <Box>
+              <Typography variant="caption" fontWeight={700} color="text.secondary" sx={{ textTransform: 'uppercase', display: 'block', mb: 1 }}>
+                Select Dismissal Type
+              </Typography>
+              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                {(
+                  [
+                    { value: 'BOWLED', label: 'Bowled' },
+                    { value: 'CAUGHT', label: 'Caught' },
+                    { value: 'LBW', label: 'LBW' },
+                    { value: 'RUN_OUT', label: 'Run Out' },
+                    { value: 'STUMPED', label: 'Stumped' },
+                    { value: 'HIT_WICKET', label: 'Hit Wicket' },
+                  ] as { value: DismissalType; label: string }[]
+                ).map((opt) => {
+                  const active = dismissalType === opt.value;
+                  return (
+                    <Chip
+                      key={opt.value}
+                      label={opt.label}
+                      clickable
+                      onClick={() => {
+                        setDismissalType(opt.value);
+                        if (!needsFielder(opt.value)) setFielder('');
+                        if (opt.value !== 'RUN_OUT') {
+                          setPlayerOut(striker || '');
+                          setWicketRuns(0);
+                        }
+                      }}
+                      sx={{
+                        fontWeight: 700,
+                        bgcolor: active ? BRAND_COLORS.wicketRed : '#F1F5F9',
+                        color: active ? '#FFFFFF' : BRAND_COLORS.textPrimary,
+                        border: active ? `1px solid ${BRAND_COLORS.wicketDark}` : `1px solid ${BRAND_COLORS.border}`,
+                        '&:hover': { bgcolor: active ? BRAND_COLORS.wicketDark : '#E2E8F0' },
+                      }}
+                    />
+                  );
+                })}
+              </Stack>
+              {dismissalType === 'RUN_OUT' && (
+                <Typography variant="caption" color="warning.dark" sx={{ display: 'block', mt: 0.75, fontWeight: 600 }}>
+                  Note: Run out is counted against the team wickets, NOT credited to the bowler.
+                </Typography>
+              )}
+            </Box>
+
+            <Grid2 container spacing={2}>
+              <Grid2 size={{ xs: 12, sm: 6 }}>
+                <TextField
+                  select
+                  fullWidth
+                  size="small"
+                  label="Player Out"
+                  value={playerOut}
+                  disabled={dismissalType !== 'RUN_OUT' && Boolean(striker)}
+                  onChange={(e) => setPlayerOut(e.target.value)}
+                >
+                  {[striker, nonStriker].filter(Boolean).map((p) => (
+                    <MenuItem key={p} value={p}>
+                      {p}{p === striker ? ' (Striker *)' : ' (Non-Striker)'}
+                    </MenuItem>
+                  ))}
+                </TextField>
+              </Grid2>
+
+              {needsFielder(dismissalType) && (
+                <Grid2 size={{ xs: 12, sm: 6 }}>
+                  <TextField
+                    select
+                    fullWidth
+                    size="small"
+                    label={dismissalType === 'STUMPED' ? 'Wicketkeeper' : 'Fielder'}
+                    value={fielder}
+                    onChange={(e) => setFielder(e.target.value)}
+                  >
+                    <MenuItem value="">
+                      {dismissalType === 'CAUGHT' ? 'Caught & Bowled (c & b)' : 'Unspecified'}
+                    </MenuItem>
+                    {(bowlingTeamObj?.players || []).map((p) => (
+                      <MenuItem key={p} value={p}>{p}</MenuItem>
+                    ))}
+                  </TextField>
+                </Grid2>
+              )}
+
+              {dismissalType === 'RUN_OUT' && (
+                <Grid2 size={{ xs: 12, sm: 6 }}>
+                  <TextField
+                    select
+                    fullWidth
+                    size="small"
+                    label="Runs Completed Before Out"
+                    value={wicketRuns}
+                    onChange={(e) => setWicketRuns(Number(e.target.value))}
+                  >
+                    {[0, 1, 2, 3].map((r) => (
+                      <MenuItem key={r} value={r}>{r} run{r === 1 ? '' : 's'}</MenuItem>
+                    ))}
+                  </TextField>
+                </Grid2>
+              )}
+
+              <Grid2 size={{ xs: 12, sm: 6 }}>
+                <TextField
+                  select
+                  fullWidth
+                  size="small"
+                  label="Incoming New Batter"
+                  value={newBatter}
+                  onChange={(e) => setNewBatter(e.target.value)}
+                >
+                  <MenuItem value="">Auto-select next batter</MenuItem>
+                  {availableNewBatters.map((p) => (
+                    <MenuItem key={p} value={p}>{p}</MenuItem>
+                  ))}
+                </TextField>
+              </Grid2>
+            </Grid2>
+
+            <Alert severity="error" sx={{ py: 0.75 }}>
+              Preview: <strong>{formatDismissalPreview(dismissalType, playerOut || striker, fielder, bowler)}</strong>
+              {dismissalType === 'RUN_OUT' && wicketRuns > 0 ? ` (+${wicketRuns} run${wicketRuns === 1 ? '' : 's'})` : ''}
+            </Alert>
+          </Stack>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, py: 2 }}>
+          <Button onClick={() => setWicketDialogOpen(false)} disabled={busy}>
+            Cancel
+          </Button>
+          <Button variant="contained" color="error" onClick={handleConfirmWicket} disabled={busy}>
+            {busy ? 'Recording...' : 'Confirm Wicket'}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Stack>
   );
 };

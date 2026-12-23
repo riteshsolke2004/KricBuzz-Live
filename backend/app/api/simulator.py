@@ -104,7 +104,18 @@ async def start_match(
 
     team_a = doc["teamA"]
     team_b = doc["teamB"]
-    batting_team = payload.battingTeam or doc.get("battingTeam") or team_a["name"]
+    toss_winner = payload.tossWinner or doc.get("tossWinner")
+    toss_decision = payload.tossDecision or doc.get("tossDecision")
+
+    # Derive batting team from toss if not explicitly supplied
+    batting_team = payload.battingTeam or doc.get("battingTeam")
+    if not payload.battingTeam and toss_winner and toss_decision:
+        if toss_winner == team_a["name"]:
+            batting_team = team_b["name"] if toss_decision in ("BOWL", "FIELD") else team_a["name"]
+        elif toss_winner == team_b["name"]:
+            batting_team = team_a["name"] if toss_decision in ("BOWL", "FIELD") else team_b["name"]
+    batting_team = batting_team or team_a["name"]
+
     if batting_team not in (team_a["name"], team_b["name"]):
         raise BadRequestError("battingTeam must match either teamA or teamB")
     bowling_team = team_b["name"] if batting_team == team_a["name"] else team_a["name"]
@@ -127,6 +138,10 @@ async def start_match(
         "currentBowler": bowler,
         "updatedAt": datetime.now(timezone.utc),
     }
+    if toss_winner:
+        updates["tossWinner"] = toss_winner
+    if toss_decision:
+        updates["tossDecision"] = toss_decision
     if not doc.get("firstInningsBattingTeam"):
         updates["firstInningsBattingTeam"] = batting_team
 

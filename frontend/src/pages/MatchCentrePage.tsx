@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
+  Avatar,
   Box,
   Chip,
   Grid2,
@@ -14,13 +15,18 @@ import {
 import {
   BarChart3,
   Bot,
+  Calendar,
   ClipboardList,
+  Coins,
+  Info,
+  Layers,
   MapPin,
   MessageSquare,
   Radio,
   Sparkles,
   Target,
   Trophy,
+  Users,
   Wifi,
   WifiOff,
 } from 'lucide-react';
@@ -28,9 +34,12 @@ import { useParams } from 'react-router-dom';
 import { AskAIPanel } from '../components/AskAIPanel';
 import { BallPill, CurrentOverBar } from '../components/BallIndicator';
 import { FanChatPanel } from '../components/FanChatPanel';
+import { MatchInfoPanel } from '../components/MatchInfoPanel';
 import { OverCharts } from '../components/OverCharts';
 import { OverPredictionPanel } from '../components/OverPredictionPanel';
+import { OversBreakdownPanel } from '../components/OversBreakdownPanel';
 import { ScorecardTables } from '../components/ScorecardTables';
+import { SquadsPanel } from '../components/SquadsPanel';
 import { useAuth } from '../context/AuthContext';
 import { useNotification } from '../context/NotificationContext';
 import { useMatchWebSocket } from '../hooks/useMatchWebSocket';
@@ -40,16 +49,20 @@ import type {
   BallRecord,
   ChatMessage,
   CommentaryItem,
+  MatchSummary,
   PredictionItem,
   Scorecard,
 } from '../types';
-import { formatTime } from '../utils/formatters';
+import { formatMatchDate, formatTime } from '../utils/formatters';
+
+type MatchTabKey = 'info' | 'live' | 'scorecard' | 'squads' | 'overs' | 'charts' | 'predictions' | 'ai' | 'chat';
 
 export const MatchCentrePage: React.FC = () => {
   const { matchId } = useParams<{ matchId: string }>();
   const { isAuthenticated, refreshUser } = useAuth();
   const { notify } = useNotification();
 
+  const [match, setMatch] = useState<MatchSummary | null>(null);
   const [scorecard, setScorecard] = useState<Scorecard | null>(null);
   const [balls, setBalls] = useState<BallRecord[]>([]);
   const [commentary, setCommentary] = useState<CommentaryItem[]>([]);
@@ -57,7 +70,7 @@ export const MatchCentrePage: React.FC = () => {
   const [predictions, setPredictions] = useState<PredictionItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState(0);
+  const [tab, setTab] = useState<MatchTabKey>('live');
   const [inningsTab, setInningsTab] = useState(0);
 
   const loadPredictions = useCallback(async () => {
@@ -77,18 +90,28 @@ export const MatchCentrePage: React.FC = () => {
       setLoading(true);
       setError(null);
       try {
-        const [scRes, bRes, cRes, chRes] = await Promise.all([
+        const [mRes, scRes, bRes, cRes, chRes] = await Promise.all([
+          api.get<MatchSummary>(`/api/matches/${matchId}`),
           api.get<Scorecard>(`/api/matches/${matchId}/scorecard`),
           api.get<BallRecord[]>(`/api/matches/${matchId}/balls`),
           api.get<CommentaryItem[]>(`/api/matches/${matchId}/commentary?limit=120`),
           api.get<ChatMessage[]>(`/api/matches/${matchId}/chat`),
         ]);
         if (!active) return;
+        setMatch(mRes.data);
         setScorecard(scRes.data);
         setInningsTab(Math.max(0, scRes.data.innings.length - 1));
         setBalls(bRes.data);
         setCommentary(cRes.data);
         setChats(chRes.data);
+        // Smart Cricbuzz-style default tab based on match status
+        if (mRes.data.status === 'UPCOMING') {
+          setTab('squads');
+        } else if (mRes.data.status === 'COMPLETED') {
+          setTab('scorecard');
+        } else {
+          setTab('live');
+        }
       } catch (err) {
         if (!active) return;
         setError(extractErrorMessage(err, 'Unable to load match centre.'));
@@ -138,7 +161,8 @@ export const MatchCentrePage: React.FC = () => {
     onChat: (msg) => {
       setChats((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
     },
-    onMatchStatus: (_summary, updatedScorecard) => {
+    onMatchStatus: (summary, updatedScorecard) => {
+      setMatch(summary);
       if (updatedScorecard) {
         setScorecard(updatedScorecard);
       } else {
@@ -266,12 +290,73 @@ export const MatchCentrePage: React.FC = () => {
         <Typography variant="subtitle1" sx={{ color: 'rgba(255,255,255,0.78)', fontWeight: 600, mb: 0.5 }}>
           {scorecard.title}
         </Typography>
-        <Stack direction="row" spacing={0.6} alignItems="center" sx={{ color: 'rgba(255,255,255,0.55)', mb: 2 }}>
-          <MapPin size={13} />
-          <Typography variant="caption">{scorecard.venue}</Typography>
+        <Stack direction="row" spacing={2} alignItems="center" flexWrap="wrap" sx={{ mb: 2 }}>
+          <Stack direction="row" spacing={0.6} alignItems="center" sx={{ color: 'rgba(255,255,255,0.6)' }}>
+            <MapPin size={13} />
+            <Typography variant="caption">{scorecard.venue}</Typography>
+          </Stack>
+          {scorecard.tossText && (
+            <Chip
+              size="small"
+              icon={<Coins size={13} />}
+              label={scorecard.tossText}
+              sx={{
+                height: 23,
+                bgcolor: 'rgba(245, 158, 11, 0.18)',
+                color: '#FDE68A',
+                border: '1px solid rgba(245, 158, 11, 0.35)',
+                fontSize: '0.72rem',
+                fontWeight: 700,
+                '& .MuiChip-icon': { color: '#FDE68A' },
+              }}
+            />
+          )}
         </Stack>
 
-        {/* Main Score Row */}
+        {/* Main Score Row (or Team vs Team header for Upcoming matches) */}
+        {scorecard.status === 'UPCOMING' && match ? (
+          <Stack spacing={2}>
+            <Stack direction="row" spacing={2.5} alignItems="center" flexWrap="wrap">
+              {[match.teamA, match.teamB].map((team, idx) => (
+                <React.Fragment key={team.name}>
+                  {idx === 1 && (
+                    <Typography variant="h6" sx={{ color: 'rgba(255,255,255,0.4)', fontWeight: 800 }}>
+                      vs
+                    </Typography>
+                  )}
+                  <Stack direction="row" spacing={1.5} alignItems="center">
+                    <Avatar
+                      src={team.img || undefined}
+                      sx={{
+                        width: 48,
+                        height: 48,
+                        bgcolor: team.color || BRAND_COLORS.navySoft,
+                        fontWeight: 800,
+                        border: '2px solid rgba(255,255,255,0.2)',
+                      }}
+                    >
+                      {team.shortName}
+                    </Avatar>
+                    <Box>
+                      <Typography variant="h4" sx={{ fontWeight: 800, fontSize: { xs: '1.35rem', md: '1.85rem' }, lineHeight: 1.1 }}>
+                        {team.name}
+                      </Typography>
+                      <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.65)' }}>
+                        {team.players?.length || 0} players in squad
+                      </Typography>
+                    </Box>
+                  </Stack>
+                </React.Fragment>
+              ))}
+            </Stack>
+            <Stack direction="row" spacing={1} alignItems="center" sx={{ color: '#5EEAD4' }}>
+              <Calendar size={15} />
+              <Typography variant="body2" fontWeight={700}>
+                Scheduled: {formatMatchDate(match.scheduledAt)} — Match yet to start
+              </Typography>
+            </Stack>
+          </Stack>
+        ) : (
         <Grid2 container spacing={2.5} alignItems="center">
           <Grid2 size={{ xs: 12, md: 7 }}>
             <Stack direction="row" spacing={2} alignItems="baseline" flexWrap="wrap">
@@ -281,7 +366,7 @@ export const MatchCentrePage: React.FC = () => {
               <Typography
                 variant="h2"
                 className="tabular-nums"
-                sx={{ fontWeight: 800, color: BRAND_COLORS.greenGlow, fontSize: { xs: '2.4rem', md: '3.2rem' }, lineHeight: 1 }}
+                sx={{ fontWeight: 800, color: BRAND_COLORS.greenGlow, fontSize: { xs: '2rem', sm: '2.6rem', md: '3.2rem' }, lineHeight: 1 }}
               >
                 {cs.runs}/{cs.wickets}
               </Typography>
@@ -346,61 +431,158 @@ export const MatchCentrePage: React.FC = () => {
             </Stack>
           </Grid2>
         </Grid2>
+        )}
 
-        {/* On-Field Live Players Strip (Batters + Bowler) */}
-        {(scorecard.striker || scorecard.currentBowler) && (
-          <Grid2 container spacing={1.5} sx={{ mt: 2.5, pt: 2, borderTop: '1px solid rgba(255,255,255,0.12)' }}>
-            {scorecard.striker && (
-              <Grid2 size={{ xs: 12, sm: 4 }}>
-                <Box sx={{ px: 1.75, py: 1.1, borderRadius: 2.5, bgcolor: 'rgba(16, 217, 168, 0.14)', border: '1px solid rgba(16, 217, 168, 0.3)' }}>
-                  <Typography variant="caption" sx={{ color: '#5EEAD4', fontSize: '0.65rem', fontWeight: 800, letterSpacing: '0.06em' }}>
-                    ON STRIKE
+        {/* Side-by-Side Live Batters vs Bowler Panel */}
+        {(scorecard.striker || scorecard.nonStriker || scorecard.currentBowler) && (
+          <Grid2 container spacing={2} sx={{ mt: 2.5, pt: 2.25, borderTop: '1px solid rgba(255,255,255,0.12)' }}>
+            {/* Left: Batters at the crease (score, balls, 4s, 6s, SR, striker *) */}
+            <Grid2 size={{ xs: 12, md: 7 }}>
+              <Box
+                sx={{
+                  borderRadius: '12px',
+                  overflow: 'hidden',
+                  bgcolor: 'rgba(255,255,255,0.06)',
+                  border: '1px solid rgba(255,255,255,0.12)',
+                  height: '100%',
+                }}
+              >
+                <Stack
+                  direction="row"
+                  justifyContent="space-between"
+                  alignItems="center"
+                  sx={{ px: 2, py: 0.8, bgcolor: 'rgba(255,255,255,0.05)', borderBottom: '1px solid rgba(255,255,255,0.08)' }}
+                >
+                  <Typography variant="caption" sx={{ color: '#5EEAD4', fontWeight: 800, letterSpacing: '0.07em', fontSize: '0.67rem' }}>
+                    BATTERS
                   </Typography>
-                  <Stack direction="row" justifyContent="space-between" alignItems="baseline">
-                    <Typography variant="body2" fontWeight={800} noWrap>{scorecard.striker} *</Typography>
-                    {strikerStat && (
-                      <Typography variant="caption" className="tabular-nums" sx={{ color: '#FFFFFF', fontWeight: 700 }}>
-                        {strikerStat.runs} ({strikerStat.balls}) • SR {strikerStat.strikeRate.toFixed(0)}
-                      </Typography>
-                    )}
+                  <Stack direction="row" spacing={{ xs: 1.25, sm: 2.5 }} sx={{ color: 'rgba(255,255,255,0.55)', fontSize: '0.67rem', fontWeight: 700 }}>
+                    <Typography variant="caption" sx={{ minWidth: 52, textAlign: 'right', fontSize: '0.67rem', fontWeight: 700 }}>R (B)</Typography>
+                    <Typography variant="caption" sx={{ minWidth: 22, textAlign: 'right', fontSize: '0.67rem', fontWeight: 700, display: { xs: 'none', sm: 'block' } }}>4s</Typography>
+                    <Typography variant="caption" sx={{ minWidth: 22, textAlign: 'right', fontSize: '0.67rem', fontWeight: 700, display: { xs: 'none', sm: 'block' } }}>6s</Typography>
+                    <Typography variant="caption" sx={{ minWidth: 42, textAlign: 'right', fontSize: '0.67rem', fontWeight: 700 }}>SR</Typography>
                   </Stack>
-                </Box>
-              </Grid2>
-            )}
-            {scorecard.nonStriker && (
-              <Grid2 size={{ xs: 12, sm: 4 }}>
-                <Box sx={{ px: 1.75, py: 1.1, borderRadius: 2.5, bgcolor: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.1)' }}>
-                  <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.55)', fontSize: '0.65rem', fontWeight: 700, letterSpacing: '0.06em' }}>
-                    NON-STRIKER
+                </Stack>
+
+                {[
+                  { name: scorecard.striker, stat: strikerStat, isStriker: true },
+                  { name: scorecard.nonStriker, stat: nonStrikerStat, isStriker: false },
+                ]
+                  .filter((p) => Boolean(p.name))
+                  .map((p, idx) => (
+                    <Stack
+                      key={`${p.name}-${idx}`}
+                      direction="row"
+                      justifyContent="space-between"
+                      alignItems="center"
+                      sx={{
+                        px: 2,
+                        py: 1.05,
+                        bgcolor: p.isStriker ? 'rgba(16, 217, 168, 0.12)' : 'transparent',
+                        borderTop: idx > 0 ? '1px solid rgba(255,255,255,0.07)' : 'none',
+                      }}
+                    >
+                      <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0, pr: 1 }}>
+                        <Box
+                          sx={{
+                            width: 7,
+                            height: 7,
+                            borderRadius: '50%',
+                            bgcolor: p.isStriker ? BRAND_COLORS.greenGlow : 'rgba(255,255,255,0.22)',
+                            flexShrink: 0,
+                          }}
+                        />
+                        <Typography variant="body2" noWrap sx={{ fontWeight: p.isStriker ? 800 : 600, color: p.isStriker ? '#FFFFFF' : 'rgba(255,255,255,0.82)' }}>
+                          {p.name}
+                          {p.isStriker && (
+                            <Box component="span" sx={{ color: BRAND_COLORS.greenGlow, fontWeight: 900, ml: 0.4 }}>
+                              *
+                            </Box>
+                          )}
+                        </Typography>
+                      </Stack>
+                      <Stack direction="row" spacing={{ xs: 1.25, sm: 2.5 }} alignItems="baseline" className="tabular-nums" sx={{ flexShrink: 0 }}>
+                        <Typography variant="body2" sx={{ minWidth: 52, textAlign: 'right', fontWeight: 800, color: p.isStriker ? BRAND_COLORS.greenGlow : '#FFFFFF' }}>
+                          {p.stat ? `${p.stat.runs} (${p.stat.balls})` : '0 (0)'}
+                        </Typography>
+                        <Typography variant="caption" sx={{ minWidth: 22, textAlign: 'right', color: 'rgba(255,255,255,0.75)', display: { xs: 'none', sm: 'block' } }}>
+                          {p.stat ? p.stat.fours : 0}
+                        </Typography>
+                        <Typography variant="caption" sx={{ minWidth: 22, textAlign: 'right', color: 'rgba(255,255,255,0.75)', display: { xs: 'none', sm: 'block' } }}>
+                          {p.stat ? p.stat.sixes : 0}
+                        </Typography>
+                        <Typography variant="caption" sx={{ minWidth: 42, textAlign: 'right', color: 'rgba(255,255,255,0.82)', fontWeight: 600 }}>
+                          {p.stat ? p.stat.strikeRate.toFixed(1) : '0.0'}
+                        </Typography>
+                      </Stack>
+                    </Stack>
+                  ))}
+              </Box>
+            </Grid2>
+
+            {/* Right: Current Bowler & Bowling Figures side-by-side */}
+            <Grid2 size={{ xs: 12, md: 5 }}>
+              <Box
+                sx={{
+                  borderRadius: '12px',
+                  overflow: 'hidden',
+                  bgcolor: 'rgba(255,255,255,0.06)',
+                  border: '1px solid rgba(255,255,255,0.12)',
+                  height: '100%',
+                  display: 'flex',
+                  flexDirection: 'column',
+                }}
+              >
+                <Stack
+                  direction="row"
+                  justifyContent="space-between"
+                  alignItems="center"
+                  sx={{ px: 2, py: 0.8, bgcolor: 'rgba(255,255,255,0.05)', borderBottom: '1px solid rgba(255,255,255,0.08)' }}
+                >
+                  <Typography variant="caption" sx={{ color: '#FDE68A', fontWeight: 800, letterSpacing: '0.07em', fontSize: '0.67rem' }}>
+                    BOWLER
                   </Typography>
-                  <Stack direction="row" justifyContent="space-between" alignItems="baseline">
-                    <Typography variant="body2" fontWeight={600} noWrap>{scorecard.nonStriker}</Typography>
-                    {nonStrikerStat && (
-                      <Typography variant="caption" className="tabular-nums" sx={{ color: 'rgba(255,255,255,0.75)' }}>
-                        {nonStrikerStat.runs} ({nonStrikerStat.balls})
-                      </Typography>
-                    )}
-                  </Stack>
-                </Box>
-              </Grid2>
-            )}
-            {scorecard.currentBowler && (
-              <Grid2 size={{ xs: 12, sm: 4 }}>
-                <Box sx={{ px: 1.75, py: 1.1, borderRadius: 2.5, bgcolor: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.1)' }}>
-                  <Typography variant="caption" sx={{ color: '#FDE68A', fontSize: '0.65rem', fontWeight: 800, letterSpacing: '0.06em' }}>
-                    BOWLING
+                  <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.55)', fontSize: '0.67rem', fontWeight: 700 }}>
+                    O • M • R • W • ECON
                   </Typography>
-                  <Stack direction="row" justifyContent="space-between" alignItems="baseline">
-                    <Typography variant="body2" fontWeight={700} noWrap>{scorecard.currentBowler}</Typography>
-                    {bowlerStat && (
-                      <Typography variant="caption" className="tabular-nums" sx={{ color: 'rgba(255,255,255,0.85)', fontWeight: 600 }}>
-                        {bowlerStat.wickets}-{bowlerStat.runs} ({bowlerStat.overs})
-                      </Typography>
-                    )}
-                  </Stack>
-                </Box>
-              </Grid2>
-            )}
+                </Stack>
+
+                <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', sm: 'center' }} spacing={1.25} sx={{ px: 2, py: 1.5, flex: 1 }}>
+                  <Box sx={{ minWidth: 0, pr: 1 }}>
+                    <Typography variant="body1" fontWeight={800} noWrap sx={{ color: '#FFFFFF' }}>
+                      {scorecard.currentBowler || 'Not set'}
+                    </Typography>
+                    <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.62)' }}>
+                      Current Spell
+                    </Typography>
+                  </Box>
+                  {bowlerStat ? (
+                    <Stack direction="row" spacing={1.5} className="tabular-nums" alignItems="center" sx={{ flexShrink: 0 }}>
+                      {[
+                        { label: 'O', value: bowlerStat.overs },
+                        { label: 'M', value: bowlerStat.maidens },
+                        { label: 'R', value: bowlerStat.runs },
+                        { label: 'W', value: bowlerStat.wickets, accent: '#FB7185' },
+                        { label: 'EC', value: bowlerStat.economy.toFixed(1) },
+                      ].map((s) => (
+                        <Box key={s.label} sx={{ textAlign: 'center', minWidth: 26 }}>
+                          <Typography variant="body2" fontWeight={800} sx={{ color: s.accent || '#FFFFFF', lineHeight: 1.1 }}>
+                            {s.value}
+                          </Typography>
+                          <Typography variant="caption" sx={{ fontSize: '0.58rem', color: 'rgba(255,255,255,0.5)' }}>
+                            {s.label}
+                          </Typography>
+                        </Box>
+                      ))}
+                    </Stack>
+                  ) : (
+                    <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)' }}>
+                      0.0 ov • 0/0
+                    </Typography>
+                  )}
+                </Stack>
+              </Box>
+            </Grid2>
           </Grid2>
         )}
       </Box>
@@ -415,25 +597,52 @@ export const MatchCentrePage: React.FC = () => {
       {/* Main Content Grid */}
       <Grid2 container spacing={3}>
         <Grid2 size={{ xs: 12, lg: 8 }}>
-          <Paper variant="outlined" sx={{ borderRadius: 3, overflow: 'hidden', mb: 2.5 }}>
+          <Paper variant="outlined" sx={{ borderRadius: '12px', overflow: 'hidden', mb: 2.5 }}>
             <Tabs
               value={tab}
-              onChange={(_, v) => setTab(v)}
+              onChange={(_, v) => setTab(v as MatchTabKey)}
               variant="scrollable"
               scrollButtons="auto"
               sx={{ px: 1, bgcolor: '#FFFFFF' }}
             >
-              <Tab icon={<Radio size={15} />} iconPosition="start" label="Commentary" />
-              <Tab icon={<ClipboardList size={15} />} iconPosition="start" label="Scorecard" />
-              <Tab icon={<BarChart3 size={15} />} iconPosition="start" label="Over Analytics" />
-              <Tab icon={<Target size={15} />} iconPosition="start" label="Predictions" />
-              <Tab icon={<Bot size={15} />} iconPosition="start" label="Ask AI" />
-              <Tab icon={<MessageSquare size={15} />} iconPosition="start" label="Chat" sx={{ display: { lg: 'none' } }} />
+              <Tab value="info" icon={<Info size={15} />} iconPosition="start" label="Info" />
+              <Tab value="live" icon={<Radio size={15} />} iconPosition="start" label="Commentary" />
+              <Tab value="scorecard" icon={<ClipboardList size={15} />} iconPosition="start" label="Scorecard" />
+              <Tab value="squads" icon={<Users size={15} />} iconPosition="start" label="Squads" />
+              <Tab value="overs" icon={<Layers size={15} />} iconPosition="start" label="Overs" />
+              <Tab value="charts" icon={<BarChart3 size={15} />} iconPosition="start" label="Analytics" />
+              <Tab value="predictions" icon={<Target size={15} />} iconPosition="start" label="Predictions" />
+              <Tab value="ai" icon={<Bot size={15} />} iconPosition="start" label="Ask AI" />
+              <Tab value="chat" icon={<MessageSquare size={15} />} iconPosition="start" label="Chat" sx={{ display: { lg: 'none' } }} />
             </Tabs>
           </Paper>
 
-          {/* TAB 0: Cricbuzz-style Ball-by-Ball Commentary with End-of-Over Summary Banners */}
-          {tab === 0 && (
+          {/* INFO TAB */}
+          {tab === 'info' && match && (
+            <MatchInfoPanel match={match} scorecard={scorecard} />
+          )}
+
+          {/* SQUADS TAB */}
+          {tab === 'squads' && match && (
+            <SquadsPanel match={match} scorecard={scorecard} />
+          )}
+
+          {/* OVERS TAB */}
+          {tab === 'overs' && (
+            <Stack spacing={2}>
+              {scorecard.innings.length > 1 && (
+                <Tabs value={inningsTab} onChange={(_, v) => setInningsTab(v)}>
+                  {scorecard.innings.map((inn, i) => (
+                    <Tab key={inn.innings} label={`${inn.battingTeam} (${inn.runs}/${inn.wickets})`} value={i} />
+                  ))}
+                </Tabs>
+              )}
+              <OversBreakdownPanel innings={selectedInn} />
+            </Stack>
+          )}
+
+          {/* LIVE: Cricbuzz-style Ball-by-Ball Commentary with End-of-Over Summary Banners */}
+          {tab === 'live' && (
             <Stack spacing={1.5}>
               {ballsNewestFirst.length === 0 ? (
                 <Paper variant="outlined" sx={{ p: 4, textAlign: 'center', borderRadius: 3 }}>
@@ -582,8 +791,8 @@ export const MatchCentrePage: React.FC = () => {
             </Stack>
           )}
 
-          {/* TAB 1: Scorecard */}
-          {tab === 1 && (
+          {/* SCORECARD TAB */}
+          {tab === 'scorecard' && (
             <Stack spacing={2}>
               {scorecard.innings.length > 1 && (
                 <Tabs value={inningsTab} onChange={(_, v) => setInningsTab(v)}>
@@ -596,15 +805,16 @@ export const MatchCentrePage: React.FC = () => {
                 innings={selectedInn}
                 striker={selectedInn.innings === scorecard.currentInnings ? scorecard.striker : null}
                 nonStriker={selectedInn.innings === scorecard.currentInnings ? scorecard.nonStriker : null}
+                currentBowler={selectedInn.innings === scorecard.currentInnings ? scorecard.currentBowler : null}
               />
             </Stack>
           )}
 
-          {/* TAB 2: Charts */}
-          {tab === 2 && <OverCharts innings={selectedInn} />}
+          {/* CHARTS TAB */}
+          {tab === 'charts' && <OverCharts innings={selectedInn} />}
 
-          {/* TAB 3: Predictions */}
-          {tab === 3 && (
+          {/* PREDICTIONS TAB */}
+          {tab === 'predictions' && (
             <OverPredictionPanel
               scorecard={scorecard}
               predictions={predictions}
@@ -612,11 +822,11 @@ export const MatchCentrePage: React.FC = () => {
             />
           )}
 
-          {/* TAB 4: Embedded Ask AI */}
-          {tab === 4 && <AskAIPanel matchId={scorecard.matchId} matchTitle={scorecard.title} height={500} />}
+          {/* ASK AI TAB */}
+          {tab === 'ai' && <AskAIPanel matchId={scorecard.matchId} matchTitle={scorecard.title} height={500} />}
 
-          {/* TAB 5: Mobile Fan Chat */}
-          {tab === 5 && (
+          {/* MOBILE CHAT TAB */}
+          {tab === 'chat' && (
             <FanChatPanel
               matchId={scorecard.matchId}
               messages={chats}

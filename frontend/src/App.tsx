@@ -6,6 +6,7 @@ import { AdminDashboardPage } from './pages/AdminDashboardPage';
 import { AssistantPage } from './pages/AssistantPage';
 import { LoginPage, ProfilePage, SignupPage } from './pages/AuthPages';
 import { HomePage } from './pages/HomePage';
+import { LandingPage } from './pages/LandingPage';
 import { LeaderboardPage } from './pages/LeaderboardPage';
 import { MatchCentrePage } from './pages/MatchCentrePage';
 import { MatchesListPage } from './pages/MatchesListPage';
@@ -15,40 +16,75 @@ export const App: React.FC = () => {
     <BrowserRouter>
       <Routes>
         <Route element={<MainLayout />}>
-          <Route path="/" element={<HomePage />} />
+          <Route path="/" element={<LandingPage />} />
+          <Route
+            path="/home"
+            element={
+              <ProtectedRoute>
+                <HomePage />
+              </ProtectedRoute>
+            }
+          />
           <Route
             path="/live"
             element={
-              <MatchesListPage
-                mode="live"
-                title="Live Matches"
-                subtitle="Real-time simulated matches updating instantly over WebSockets"
-              />
+              <ProtectedRoute>
+                <MatchesListPage
+                  mode="live"
+                  title="Live Matches"
+                  subtitle="Real-time simulated matches updating instantly over WebSockets"
+                />
+              </ProtectedRoute>
             }
           />
           <Route
             path="/upcoming"
             element={
-              <MatchesListPage
-                mode="upcoming"
-                title="Upcoming Matches"
-                subtitle="Scheduled simulated fixtures ready to start"
-              />
+              <ProtectedRoute>
+                <MatchesListPage
+                  mode="upcoming"
+                  title="Upcoming Matches"
+                  subtitle="Scheduled simulated fixtures ready to start"
+                />
+              </ProtectedRoute>
             }
           />
           <Route
             path="/completed"
             element={
-              <MatchesListPage
-                mode="completed"
-                title="Completed Matches"
-                subtitle="Archived final scorecards and match results"
-              />
+              <ProtectedRoute>
+                <MatchesListPage
+                  mode="completed"
+                  title="Completed Matches"
+                  subtitle="Archived final scorecards and match results"
+                />
+              </ProtectedRoute>
             }
           />
-          <Route path="/matches/:matchId" element={<MatchCentrePage />} />
-          <Route path="/leaderboard" element={<LeaderboardPage />} />
-          <Route path="/assistant" element={<AssistantPage />} />
+          <Route
+            path="/matches/:matchId"
+            element={
+              <ProtectedRoute>
+                <MatchCentrePage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/leaderboard"
+            element={
+              <ProtectedRoute>
+                <LeaderboardPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/assistant"
+            element={
+              <ProtectedRoute>
+                <AssistantPage />
+              </ProtectedRoute>
+            }
+          />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/signup" element={<SignupPage />} />
           <Route

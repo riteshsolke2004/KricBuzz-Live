@@ -248,13 +248,14 @@ export const HomePage: React.FC = () => {
                   </Typography>
                 </Stack>
 
-                <Stack direction="row" spacing={1.5} flexWrap="wrap" useFlexGap sx={{ pt: 0.5 }}>
+                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} flexWrap="wrap" useFlexGap sx={{ pt: 0.5 }}>
                   <Button
                     component={RouterLink}
                     to={`/matches/${featured.id}`}
                     variant="contained"
                     size="large"
                     endIcon={<ArrowRight size={18} />}
+                    sx={{ width: { xs: '100%', sm: 'auto' } }}
                   >
                     Open Match Centre
                   </Button>
@@ -265,6 +266,7 @@ export const HomePage: React.FC = () => {
                     size="large"
                     startIcon={<Sparkles size={17} />}
                     sx={{
+                      width: { xs: '100%', sm: 'auto' },
                       color: '#FFFFFF',
                       borderColor: 'rgba(255,255,255,0.28)',
                       '&:hover': { borderColor: '#5EEAD4', bgcolor: 'rgba(255,255,255,0.08)' },
@@ -383,7 +385,7 @@ export const HomePage: React.FC = () => {
               </InputAdornment>
             ),
           }}
-          sx={{ minWidth: { xs: '100%', md: 250 }, bgcolor: '#F8FAFC' }}
+          sx={{ minWidth: { xs: 0, md: 250 }, width: { xs: '100%', md: 'auto' }, bgcolor: '#F8FAFC' }}
         />
       </Paper>
 

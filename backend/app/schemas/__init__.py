@@ -69,7 +69,7 @@ class MatchCreateRequest(BaseModel):
     totalOvers: Optional[int] = Field(default=None, ge=1, le=90)
     scheduledAt: datetime
     tossWinner: Optional[str] = None
-    tossDecision: Optional[Literal["BAT", "BOWL"]] = "BAT"
+    tossDecision: Optional[Literal["BAT", "BOWL", "FIELD"]] = "BAT"
 
 
 class MatchUpdateRequest(BaseModel):
@@ -80,6 +80,8 @@ class MatchUpdateRequest(BaseModel):
     totalOvers: Optional[int] = Field(default=None, ge=1, le=90)
     battingTeam: Optional[str] = None
     bowlingTeam: Optional[str] = None
+    tossWinner: Optional[str] = None
+    tossDecision: Optional[Literal["BAT", "BOWL", "FIELD"]] = None
     striker: Optional[str] = None
     nonStriker: Optional[str] = None
     currentBowler: Optional[str] = None
@@ -89,6 +91,8 @@ class MatchUpdateRequest(BaseModel):
 
 class StartMatchRequest(BaseModel):
     battingTeam: Optional[str] = None
+    tossWinner: Optional[str] = None
+    tossDecision: Optional[Literal["BAT", "BOWL", "FIELD"]] = None
     striker: Optional[str] = None
     nonStriker: Optional[str] = None
     bowler: Optional[str] = None

@@ -13,6 +13,7 @@ from pymongo import ASCENDING, ReturnDocument
 from app.core.exceptions import NotFoundError
 from app.services.cricket_engine import (
     DEFAULT_OVERS_BY_FORMAT,
+    format_toss_text,
     reconstruct_match_scorecard,
     score_prediction,
 )
@@ -39,6 +40,7 @@ def serialize_match_summary(match_doc: Dict[str, Any]) -> Dict[str, Any]:
         "firstInningsBattingTeam": match_doc.get("firstInningsBattingTeam"),
         "tossWinner": match_doc.get("tossWinner"),
         "tossDecision": match_doc.get("tossDecision"),
+        "tossText": format_toss_text(match_doc.get("tossWinner"), match_doc.get("tossDecision")),
         "striker": match_doc.get("striker"),
         "nonStriker": match_doc.get("nonStriker"),
         "currentBowler": match_doc.get("currentBowler"),
@@ -61,6 +63,10 @@ def serialize_match_summary(match_doc: Dict[str, Any]) -> Dict[str, Any]:
         "isSimulated": bool(match_doc.get("isSimulated", True)),
         "dataSource": match_doc.get("dataSource", "SIMULATED"),
         "externalMatchId": match_doc.get("externalMatchId"),
+        "hasSquad": match_doc.get("hasSquad"),
+        "fantasyEnabled": match_doc.get("fantasyEnabled"),
+        "bbbEnabled": match_doc.get("bbbEnabled"),
+        "infoSyncedAt": match_doc.get("infoSyncedAt").isoformat() if isinstance(match_doc.get("infoSyncedAt"), datetime) else match_doc.get("infoSyncedAt"),
         "lastSyncedAt": last_synced.isoformat() if isinstance(last_synced, datetime) else last_synced,
         "createdAt": match_doc.get("createdAt"),
         "updatedAt": match_doc.get("updatedAt"),
@@ -106,6 +112,15 @@ async def build_and_sync_scorecard(
                 **snapshot,
                 "isSimulated": False,
                 "dataSource": "LIVE_API",
+                "tossWinner": snapshot.get("tossWinner") or doc.get("tossWinner"),
+                "tossDecision": snapshot.get("tossDecision") or doc.get("tossDecision"),
+                "tossText": format_toss_text(
+                    snapshot.get("tossWinner") or doc.get("tossWinner"),
+                    snapshot.get("tossDecision") or doc.get("tossDecision"),
+                ),
+                "hasSquad": doc.get("hasSquad"),
+                "fantasyEnabled": doc.get("fantasyEnabled"),
+                "bbbEnabled": doc.get("bbbEnabled"),
                 "lastSequenceNumber": int(doc.get("lastSequenceNumber", 0)),
                 "lastSyncedAt": last_synced.isoformat() if isinstance(last_synced, datetime) else last_synced,
             }
@@ -181,6 +196,9 @@ async def build_and_sync_scorecard(
             "nonStriker": doc.get("nonStriker"),
             "currentBowler": doc.get("currentBowler"),
             "target": doc.get("target"),
+            "tossWinner": doc.get("tossWinner"),
+            "tossDecision": doc.get("tossDecision"),
+            "tossText": format_toss_text(doc.get("tossWinner"), doc.get("tossDecision")),
             "lastSequenceNumber": int(doc.get("lastSequenceNumber", 0)),
             "result": doc.get("result"),
             "winner": doc.get("winner"),

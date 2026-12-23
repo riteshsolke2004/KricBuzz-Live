@@ -62,9 +62,10 @@ export const MatchesListPage: React.FC<{
             {subtitle}
           </Typography>
         </Box>
-        <Stack direction="row" spacing={1.5}>
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.25} sx={{ width: { xs: '100%', sm: 'auto' } }}>
           <TextField
             size="small"
+            fullWidth
             placeholder="Search team or venue..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -75,14 +76,14 @@ export const MatchesListPage: React.FC<{
                 </InputAdornment>
               ),
             }}
-            sx={{ bgcolor: '#FFFFFF', minWidth: 220 }}
+            sx={{ bgcolor: '#FFFFFF', minWidth: { xs: 0, sm: 220 } }}
           />
           <TextField
             select
             size="small"
             value={formatFilter}
             onChange={(e) => setFormatFilter(e.target.value)}
-            sx={{ bgcolor: '#FFFFFF', minWidth: 110 }}
+            sx={{ bgcolor: '#FFFFFF', minWidth: { xs: '100%', sm: 120 } }}
           >
             <MenuItem value="ALL">All Formats</MenuItem>
             <MenuItem value="T20">T20</MenuItem>

@@ -26,6 +26,19 @@ def format_overs(legal_balls: int) -> str:
     return f"{legal_balls // 6}.{legal_balls % 6}"
 
 
+def format_toss_text(toss_winner: Optional[str], toss_decision: Optional[str]) -> Optional[str]:
+    if not toss_winner:
+        return None
+    dec = (toss_decision or "").strip().upper()
+    if dec in ("BOWL", "FIELD"):
+        action = "field"
+    elif dec == "BAT":
+        action = "bat"
+    else:
+        return f"{toss_winner} won the toss"
+    return f"{toss_winner} won the toss and elected to {action}"
+
+
 def calc_run_rate(runs: int, legal_balls: int) -> float:
     if legal_balls <= 0:
         return 0.0
@@ -650,6 +663,9 @@ def reconstruct_match_scorecard(
         "currentBowler": bowler,
         "target": target if current_innings == 2 else None,
         "lastSequenceNumber": last_seq,
+        "tossWinner": match_doc.get("tossWinner"),
+        "tossDecision": match_doc.get("tossDecision"),
+        "tossText": format_toss_text(match_doc.get("tossWinner"), match_doc.get("tossDecision")),
         "result": match_doc.get("result"),
         "winner": match_doc.get("winner"),
         "currentScore": {

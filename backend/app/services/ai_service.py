@@ -160,7 +160,23 @@ def generate_template_commentary(ball: Dict[str, Any], score_summary: Dict[str, 
 
     wicket = ball.get("wicket") or {}
     extras = ball.get("extras") or {}
-    dismissal = (wicket.get("dismissalType") or "OUT").replace("_", " ").lower()
+    raw_dismissal = (wicket.get("dismissalType") or "OUT").upper()
+    fielder = (wicket.get("fielder") or "").strip()
+    bowler_name = ball.get("bowler", "Bowler")
+    if raw_dismissal == "BOWLED":
+        dismissal = f"bowled by {bowler_name}"
+    elif raw_dismissal == "LBW":
+        dismissal = f"lbw b {bowler_name}"
+    elif raw_dismissal == "CAUGHT":
+        dismissal = f"c {fielder} b {bowler_name}" if fielder else f"c & b {bowler_name}"
+    elif raw_dismissal == "STUMPED":
+        dismissal = f"st {fielder} b {bowler_name}" if fielder else f"stumped b {bowler_name}"
+    elif raw_dismissal == "RUN_OUT":
+        dismissal = f"run out ({fielder})" if fielder else "run out"
+    elif raw_dismissal == "HIT_WICKET":
+        dismissal = f"hit wicket b {bowler_name}"
+    else:
+        dismissal = raw_dismissal.replace("_", " ").lower()
     text = options[idx].format(
         batsman=ball.get("batsman", "Batter"),
         bowler=ball.get("bowler", "Bowler"),

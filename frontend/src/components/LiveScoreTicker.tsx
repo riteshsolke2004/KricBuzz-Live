@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Avatar, Box, Container, IconButton, Stack, Typography } from '@mui/material';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Link as RouterLink, useLocation } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
 import { BRAND_COLORS } from '../theme/theme';
 import type { MatchSummary } from '../types';
@@ -11,18 +12,18 @@ import type { MatchSummary } from '../types';
  * Hidden on Login, Signup, Profile, Admin, Leaderboard, and AI Assistant
  * so focused workflows stay clean and distraction-free.
  */
-const TICKER_VISIBLE_PREFIXES = ['/', '/live', '/upcoming', '/completed', '/matches/'];
+const TICKER_VISIBLE_PREFIXES = ['/home', '/live', '/upcoming', '/completed', '/matches/'];
 
 export function shouldShowTicker(pathname: string): boolean {
-  if (pathname === '/') return true;
-  return TICKER_VISIBLE_PREFIXES.some((prefix) => prefix !== '/' && pathname.startsWith(prefix));
+  return TICKER_VISIBLE_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(prefix));
 }
 
 export const LiveScoreTicker: React.FC = () => {
+  const { isAuthenticated } = useAuth();
   const [matches, setMatches] = useState<MatchSummary[]>([]);
   const location = useLocation();
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const visible = shouldShowTicker(location.pathname);
+  const visible = isAuthenticated && shouldShowTicker(location.pathname);
 
   useEffect(() => {
     if (!visible) return;
@@ -99,9 +100,9 @@ export const LiveScoreTicker: React.FC = () => {
                   to={`/matches/${m.id}`}
                   sx={{
                     flexShrink: 0,
-                    minWidth: 205,
-                    px: 1.5,
-                    py: 0.9,
+                    minWidth: { xs: 172, sm: 205 },
+                    px: { xs: 1.25, sm: 1.5 },
+                    py: 0.85,
                     borderRadius: '10px',
                     textDecoration: 'none',
                     color: '#FFFFFF',

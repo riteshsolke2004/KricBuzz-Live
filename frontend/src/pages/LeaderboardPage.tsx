@@ -92,7 +92,7 @@ export const LeaderboardPage: React.FC = () => {
             </Typography>
           </Box>
 
-          <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap">
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ xs: 'stretch', sm: 'center' }} sx={{ width: { xs: '100%', md: 'auto' } }}>
             <ToggleButtonGroup
               size="small"
               exclusive
@@ -123,7 +123,7 @@ export const LeaderboardPage: React.FC = () => {
                 size="small"
                 value={selectedMatchId}
                 onChange={(e) => setSelectedMatchId(e.target.value)}
-                sx={{ minWidth: 250, bgcolor: '#FFFFFF', borderRadius: 2 }}
+                sx={{ minWidth: { xs: 0, sm: 250 }, width: { xs: '100%', sm: 'auto' }, bgcolor: '#FFFFFF', borderRadius: 2 }}
               >
                 {matches.map((m) => (
                   <MenuItem key={m.id} value={m.id}>

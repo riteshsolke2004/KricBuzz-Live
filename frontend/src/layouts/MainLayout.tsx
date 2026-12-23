@@ -8,6 +8,7 @@ import {
   Container,
   Divider,
   Drawer,
+  Grid2,
   IconButton,
   List,
   ListItemButton,
@@ -20,9 +21,13 @@ import {
   Typography,
 } from '@mui/material';
 import {
+  ArrowRight,
+  ArrowUp,
   Bot,
   Calendar,
   CheckCircle2,
+  Github,
+  Globe,
   Home,
   LogOut,
   Menu as MenuIcon,
@@ -32,12 +37,13 @@ import {
   User as UserIcon,
 } from 'lucide-react';
 import { Link as RouterLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { BrandLogo } from '../components/BrandLogo';
 import { LiveScoreTicker } from '../components/LiveScoreTicker';
 import { useAuth } from '../context/AuthContext';
 import { BRAND_COLORS } from '../theme/theme';
 
 const NAV_ITEMS = [
-  { label: 'Home', path: '/', icon: <Home size={18} /> },
+  { label: 'Match Centre', path: '/home', icon: <Home size={18} /> },
   { label: 'Live', path: '/live', icon: <Radio size={18} /> },
   { label: 'Upcoming', path: '/upcoming', icon: <Calendar size={18} /> },
   { label: 'Results', path: '/completed', icon: <CheckCircle2 size={18} /> },
@@ -58,6 +64,8 @@ export const MainLayout: React.FC = () => {
     navigate('/');
   };
 
+  const isLanding = location.pathname === '/';
+
   return (
     <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', bgcolor: 'background.default' }}>
       <AppBar
@@ -70,53 +78,34 @@ export const MainLayout: React.FC = () => {
       >
         <Container maxWidth="xl">
           <Toolbar disableGutters sx={{ minHeight: 62, gap: 1 }}>
-            <IconButton
-              color="inherit"
-              edge="start"
-              onClick={() => setDrawerOpen(true)}
-              sx={{ display: { lg: 'none' }, mr: 0.5 }}
-              aria-label="Open navigation menu"
-            >
-              <MenuIcon size={22} />
-            </IconButton>
+            {/* Mobile Menu Button (only shown when authenticated) */}
+            {isAuthenticated && (
+              <IconButton
+                color="inherit"
+                edge="start"
+                onClick={() => setDrawerOpen(true)}
+                sx={{ display: { lg: 'none' }, mr: 0.5 }}
+                aria-label="Open navigation menu"
+              >
+                <MenuIcon size={22} />
+              </IconButton>
+            )}
 
             {/* Brand Logo */}
-            <Stack
+            <Box
               component={RouterLink}
               to="/"
-              direction="row"
-              spacing={1.25}
-              alignItems="center"
-              sx={{ textDecoration: 'none', color: '#FFF', mr: { xs: 'auto', lg: 3.5 } }}
+              sx={{ textDecoration: 'none', mr: isAuthenticated ? { xs: 'auto', lg: 3.5 } : 'auto' }}
             >
-              <Box
-                sx={{
-                  width: 38,
-                  height: 38,
-                  borderRadius: 2.5,
-                  background: `linear-gradient(135deg, ${BRAND_COLORS.green} 0%, ${BRAND_COLORS.greenGlow} 100%)`,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  boxShadow: '0 6px 16px rgba(0, 184, 141, 0.35)',
-                }}
-              >
-                <Typography sx={{ fontWeight: 900, fontSize: '0.95rem', color: BRAND_COLORS.navyDark, letterSpacing: '-0.04em' }}>
-                  CL
-                </Typography>
-              </Box>
-              <Box>
-                <Typography variant="h6" sx={{ lineHeight: 1.0, fontSize: '1.14rem', fontWeight: 800, color: '#FFF', letterSpacing: '-0.03em' }}>
-                  Cricket<span style={{ color: BRAND_COLORS.greenGlow }}>Live</span>
-                </Typography>
-                <Typography variant="caption" sx={{ fontSize: '0.6rem', color: 'rgba(255,255,255,0.58)', letterSpacing: '0.1em', fontWeight: 700, display: { xs: 'none', sm: 'block' }, mt: 0.25 }}>
-                  BROADCAST CENTRE
-                </Typography>
-              </Box>
-            </Stack>
+              <BrandLogo size={38} />
+            </Box>
 
-            {/* Desktop Nav */}
-            <Stack direction="row" spacing={0.5} sx={{ display: { xs: 'none', lg: 'flex' }, mr: 'auto' }}>
+            {/* Desktop Nav — shown strictly after authentication */}
+            <Stack
+              direction="row"
+              spacing={0.5}
+              sx={{ display: { xs: 'none', lg: isAuthenticated ? 'flex' : 'none' }, mr: 'auto' }}
+            >
               {NAV_ITEMS.map((item) => {
                 const active = location.pathname === item.path;
                 return (
@@ -248,11 +237,19 @@ export const MainLayout: React.FC = () => {
                 </Menu>
               </Stack>
             ) : (
-              <Stack direction="row" spacing={1}>
+              <Stack direction="row" spacing={{ xs: 0.75, sm: 1 }}>
                 <Button
                   component={RouterLink}
                   to="/login"
-                  sx={{ color: 'rgba(255,255,255,0.9)', '&:hover': { bgcolor: 'rgba(255,255,255,0.08)' } }}
+                  size="small"
+                  sx={{
+                    color: 'rgba(255,255,255,0.92)',
+                    px: { xs: 1.25, sm: 2 },
+                    py: { xs: 0.65, sm: 0.8 },
+                    fontSize: { xs: '0.8rem', sm: '0.875rem' },
+                    whiteSpace: 'nowrap',
+                    '&:hover': { bgcolor: 'rgba(255,255,255,0.08)' },
+                  }}
                 >
                   Login
                 </Button>
@@ -261,7 +258,13 @@ export const MainLayout: React.FC = () => {
                   to="/signup"
                   variant="contained"
                   color="primary"
-                  sx={{ display: { xs: 'none', sm: 'inline-flex' } }}
+                  size="small"
+                  sx={{
+                    px: { xs: 1.4, sm: 2.2 },
+                    py: { xs: 0.65, sm: 0.8 },
+                    fontSize: { xs: '0.8rem', sm: '0.875rem' },
+                    whiteSpace: 'nowrap',
+                  }}
                 >
                   Sign Up
                 </Button>
@@ -274,12 +277,13 @@ export const MainLayout: React.FC = () => {
       {/* Live Scores Ticker Strip */}
       <LiveScoreTicker />
 
-      {/* Mobile Drawer */}
-      <Drawer open={drawerOpen} onClose={() => setDrawerOpen(false)}>
+      {/* Mobile Drawer (only for authenticated users) */}
+      {isAuthenticated && (
+        <Drawer open={drawerOpen} onClose={() => setDrawerOpen(false)}>
         <Box sx={{ width: 280, p: 2 }} role="presentation" onClick={() => setDrawerOpen(false)}>
-          <Typography variant="h6" fontWeight={800} sx={{ mb: 1.5, color: BRAND_COLORS.navy }}>
-            Cricket<span style={{ color: BRAND_COLORS.green }}>Live</span>
-          </Typography>
+          <Box sx={{ mb: 1.5 }}>
+            <BrandLogo size={34} darkText showSubtitle={false} />
+          </Box>
           <Divider sx={{ mb: 1 }} />
           <List>
             {NAV_ITEMS.map((item) => (
@@ -301,54 +305,254 @@ export const MainLayout: React.FC = () => {
               </ListItemButton>
             )}
           </List>
+          {!isAuthenticated && (
+            <>
+              <Divider sx={{ my: 1.5 }} />
+              <Stack spacing={1}>
+                <Button component={RouterLink} to="/login" variant="outlined" fullWidth>
+                  Login
+                </Button>
+                <Button component={RouterLink} to="/signup" variant="contained" color="primary" fullWidth>
+                  Sign Up
+                </Button>
+              </Stack>
+            </>
+          )}
         </Box>
       </Drawer>
+      )}
 
       {/* Main Content */}
-      <Box component="main" sx={{ flex: 1, py: { xs: 2.5, md: 3.5 } }}>
-        <Container maxWidth="xl">
+      {isLanding ? (
+        <Box component="main" sx={{ flex: 1 }}>
           <Outlet />
-        </Container>
-      </Box>
+        </Box>
+      ) : (
+        <Box component="main" sx={{ flex: 1, py: { xs: 2.5, md: 3.5 } }}>
+          <Container maxWidth="xl">
+            <Outlet />
+          </Container>
+        </Box>
+      )}
 
-      {/* Rich Broadcast Footer */}
-      <Box
-        component="footer"
-        sx={{
-          bgcolor: BRAND_COLORS.navyDark,
-          color: 'rgba(255,255,255,0.68)',
-          borderTop: '1px solid rgba(255,255,255,0.08)',
-          py: 3.5,
-          mt: 5,
-        }}
-      >
-        <Container maxWidth="xl">
-          <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', md: 'center' }} spacing={2}>
-            <Box>
-              <Typography variant="subtitle1" sx={{ fontWeight: 800, color: '#FFF', letterSpacing: '-0.02em' }}>
-                Cricket<span style={{ color: BRAND_COLORS.greenGlow }}>Live</span> Broadcast Centre
+      {/* Rich Broadcast Footer — shown only on the landing page (/) */}
+      {isLanding && (
+        <Box
+          component="footer"
+          sx={{
+            position: 'relative',
+            bgcolor: BRAND_COLORS.navyDark,
+            color: 'rgba(255,255,255,0.72)',
+            overflow: 'hidden',
+            mt: 4,
+          }}
+        >
+          {/* Glowing Broadcast Top Accent Line */}
+          <Box
+            sx={{
+              height: 3,
+              background: `linear-gradient(90deg, transparent 0%, ${BRAND_COLORS.greenGlow} 35%, #3B82F6 65%, transparent 100%)`,
+            }}
+          />
+
+          <Container maxWidth="xl" sx={{ pt: { xs: 5, md: 7 }, pb: 4 }}>
+            <Grid2 container spacing={{ xs: 4, md: 5 }}>
+              {/* Column 1: Brand & Stack Badges */}
+              <Grid2 size={{ xs: 12, md: 4 }}>
+                <Stack spacing={2}>
+                  <BrandLogo size={42} />
+
+                  <Typography variant="body2" sx={{ color: 'rgba(255,255,255,0.62)', lineHeight: 1.65, maxWidth: 340 }}>
+                    A full-stack real-time cricket platform delivering WebSocket scoreboards with
+                    sequence replay, accurate ball-by-ball scoring, over predictions, fan chat, and Groq AI analysis.
+                  </Typography>
+
+                  <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+                    {['WebSockets', 'FastAPI', 'MongoDB', 'Groq AI', 'CricketData'].map((tech) => (
+                      <Chip
+                        key={tech}
+                        size="small"
+                        label={tech}
+                        sx={{
+                          height: 22,
+                          fontSize: '0.67rem',
+                          bgcolor: 'rgba(255,255,255,0.06)',
+                          color: 'rgba(255,255,255,0.78)',
+                          border: '1px solid rgba(255,255,255,0.1)',
+                        }}
+                      />
+                    ))}
+                  </Stack>
+
+                  <Stack direction="row" spacing={1} sx={{ pt: 0.5 }}>
+                    <IconButton
+                      component="a"
+                      href="https://github.com/riteshsolke2004/KricBuzz-Live"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label="GitHub Repository"
+                      size="small"
+                      sx={{
+                        color: 'rgba(255,255,255,0.72)',
+                        bgcolor: 'rgba(255,255,255,0.06)',
+                        border: '1px solid rgba(255,255,255,0.1)',
+                        '&:hover': { bgcolor: BRAND_COLORS.green, color: '#FFFFFF', borderColor: BRAND_COLORS.greenLight },
+                      }}
+                    >
+                      <Github size={17} />
+                    </IconButton>
+                    <IconButton
+                      component="a"
+                      href="https://cricketdata.org/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label="CricketData.org"
+                      size="small"
+                      sx={{
+                        color: 'rgba(255,255,255,0.72)',
+                        bgcolor: 'rgba(255,255,255,0.06)',
+                        border: '1px solid rgba(255,255,255,0.1)',
+                        '&:hover': { bgcolor: BRAND_COLORS.green, color: '#FFFFFF', borderColor: BRAND_COLORS.greenLight },
+                      }}
+                    >
+                      <Globe size={17} />
+                    </IconButton>
+                  </Stack>
+                </Stack>
+              </Grid2>
+
+              {/* Column 2: Match Centre Links */}
+              <Grid2 size={{ xs: 6, sm: 4, md: 2.5 }}>
+                <Typography variant="overline" sx={{ color: '#FFFFFF', fontWeight: 800, letterSpacing: '0.1em', fontSize: '0.68rem', display: 'block', mb: 1.75 }}>
+                  Match Centre
+                </Typography>
+                <Stack spacing={1.15}>
+                  {[
+                    { label: 'Portal Home', to: '/home' },
+                    { label: 'Live Matches', to: '/live' },
+                    { label: 'Upcoming Schedule', to: '/upcoming' },
+                    { label: 'Completed Results', to: '/completed' },
+                  ].map((item) => (
+                    <Typography
+                      key={item.to}
+                      component={RouterLink}
+                      to={item.to}
+                      variant="body2"
+                      sx={{
+                        color: 'rgba(255,255,255,0.62)',
+                        textDecoration: 'none',
+                        width: 'fit-content',
+                        transition: 'color 0.15s ease, transform 0.15s ease',
+                        '&:hover': { color: BRAND_COLORS.greenGlow, transform: 'translateX(3px)' },
+                      }}
+                    >
+                      {item.label}
+                    </Typography>
+                  ))}
+                </Stack>
+              </Grid2>
+
+              {/* Column 3: Fan Zone Links */}
+              <Grid2 size={{ xs: 6, sm: 4, md: 2.5 }}>
+                <Typography variant="overline" sx={{ color: '#FFFFFF', fontWeight: 800, letterSpacing: '0.1em', fontSize: '0.68rem', display: 'block', mb: 1.75 }}>
+                  Fan Zone
+                </Typography>
+                <Stack spacing={1.15}>
+                  {[
+                    { label: 'Over Predictions', to: '/home' },
+                    { label: 'Leaderboard Podium', to: '/leaderboard' },
+                    { label: 'AI Match Analyst', to: '/assistant' },
+                    { label: 'My Profile', to: '/profile' },
+                  ].map((item) => (
+                    <Typography
+                      key={item.label}
+                      component={RouterLink}
+                      to={item.to}
+                      variant="body2"
+                      sx={{
+                        color: 'rgba(255,255,255,0.62)',
+                        textDecoration: 'none',
+                        width: 'fit-content',
+                        transition: 'color 0.15s ease, transform 0.15s ease',
+                        '&:hover': { color: BRAND_COLORS.greenGlow, transform: 'translateX(3px)' },
+                      }}
+                    >
+                      {item.label}
+                    </Typography>
+                  ))}
+                </Stack>
+              </Grid2>
+
+              {/* Column 4: Get Started / Status Card */}
+              <Grid2 size={{ xs: 12, sm: 4, md: 3 }}>
+                <Box
+                  sx={{
+                    p: 2.5,
+                    borderRadius: '14px',
+                    bgcolor: 'rgba(255,255,255,0.04)',
+                    border: '1px solid rgba(255,255,255,0.1)',
+                  }}
+                >
+                  <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mb: 1 }}>
+                    <span className="live-dot-bright" style={{ width: 7, height: 7 }} />
+                    <Typography variant="caption" sx={{ color: '#5EEAD4', fontWeight: 800, letterSpacing: '0.07em' }}>
+                      {isAuthenticated ? 'WELCOME BACK' : 'JOIN THE ACTION'}
+                    </Typography>
+                  </Stack>
+                  <Typography variant="body2" sx={{ color: 'rgba(255,255,255,0.75)', lineHeight: 1.55, mb: 2 }}>
+                    {isAuthenticated
+                      ? 'Your account is active. Jump into the Match Centre for live scores, predictions, and fan chat.'
+                      : 'Sign in or create a free account to unlock live scores, over predictions, chat, and AI insights.'}
+                  </Typography>
+                  <Button
+                    component={RouterLink}
+                    to={isAuthenticated ? '/home' : '/signup'}
+                    variant="contained"
+                    size="small"
+                    fullWidth
+                    endIcon={<ArrowRight size={15} />}
+                  >
+                    {isAuthenticated ? 'Open Match Centre' : 'Create Free Account'}
+                  </Button>
+                </Box>
+              </Grid2>
+            </Grid2>
+
+            {/* Bottom Legal & Meta Strip */}
+            <Divider sx={{ my: 4, borderColor: 'rgba(255,255,255,0.09)' }} />
+            <Stack
+              direction={{ xs: 'column', sm: 'row' }}
+              justifyContent="space-between"
+              alignItems={{ xs: 'flex-start', sm: 'center' }}
+              spacing={1.5}
+            >
+              <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.48)' }}>
+                © {new Date().getFullYear()} CricketLive Broadcast Centre. Built by Ritesh Solke.
               </Typography>
-              <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.52)' }}>
-                Hybrid real-time cricket platform — CricketData.org live API + Admin Ball Simulator + Groq AI
-              </Typography>
-            </Box>
-            <Stack direction="row" spacing={2.5} flexWrap="wrap">
-              <Typography component={RouterLink} to="/live" variant="caption" sx={{ color: 'rgba(255,255,255,0.7)', textDecoration: 'none', '&:hover': { color: '#FFF' } }}>
-                Live Scores
-              </Typography>
-              <Typography component={RouterLink} to="/upcoming" variant="caption" sx={{ color: 'rgba(255,255,255,0.7)', textDecoration: 'none', '&:hover': { color: '#FFF' } }}>
-                Schedule
-              </Typography>
-              <Typography component={RouterLink} to="/leaderboard" variant="caption" sx={{ color: 'rgba(255,255,255,0.7)', textDecoration: 'none', '&:hover': { color: '#FFF' } }}>
-                Leaderboard
-              </Typography>
-              <Typography component={RouterLink} to="/assistant" variant="caption" sx={{ color: 'rgba(255,255,255,0.7)', textDecoration: 'none', '&:hover': { color: '#FFF' } }}>
-                AI Assistant
-              </Typography>
+              <Stack direction="row" spacing={2} alignItems="center">
+                <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.45)', display: { xs: 'none', md: 'block' } }}>
+                  Hybrid Data Mode: Live CricketData.org API &amp; Simulated Matches
+                </Typography>
+                <Button
+                  size="small"
+                  onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+                  startIcon={<ArrowUp size={14} />}
+                  sx={{
+                    color: 'rgba(255,255,255,0.7)',
+                    bgcolor: 'rgba(255,255,255,0.06)',
+                    borderRadius: '8px',
+                    px: 1.5,
+                    fontSize: '0.74rem',
+                    '&:hover': { bgcolor: 'rgba(255,255,255,0.12)', color: '#FFFFFF' },
+                  }}
+                >
+                  Back to top
+                </Button>
+              </Stack>
             </Stack>
-          </Stack>
-        </Container>
-      </Box>
+          </Container>
+        </Box>
+      )}
     </Box>
   );
 };

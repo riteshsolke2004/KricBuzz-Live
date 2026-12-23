@@ -15,11 +15,12 @@ import {
 import { BRAND_COLORS } from '../theme/theme';
 import type { InningsDetail } from '../types';
 
-export const ScorecardTables: React.FC<{ innings: InningsDetail; striker?: string | null; nonStriker?: string | null }> = ({
-  innings,
-  striker,
-  nonStriker,
-}) => {
+export const ScorecardTables: React.FC<{
+  innings: InningsDetail;
+  striker?: string | null;
+  nonStriker?: string | null;
+  currentBowler?: string | null;
+}> = ({ innings, striker, nonStriker, currentBowler }) => {
   return (
     <Stack spacing={2.5}>
       {/* Batting Table */}
@@ -56,11 +57,25 @@ export const ScorecardTables: React.FC<{ innings: InningsDetail; striker?: strin
                 innings.batting.map((b) => {
                   const isActive = !b.isOut && (b.name === striker || b.name === nonStriker);
                   return (
-                    <TableRow key={b.name} sx={{ bgcolor: b.name === striker && !b.isOut ? 'rgba(0,179,134,0.06)' : 'inherit' }}>
+                    <TableRow key={b.name} sx={{ bgcolor: b.name === striker && !b.isOut ? 'rgba(0,184,141,0.08)' : 'inherit' }}>
                       <TableCell>
-                        <Typography variant="body2" fontWeight={isActive ? 700 : 500}>
-                          {b.name} {b.name === striker && !b.isOut ? '*' : ''}
-                        </Typography>
+                        <Stack direction="row" spacing={0.75} alignItems="center">
+                          <Typography variant="body2" fontWeight={isActive ? 700 : 500}>
+                            {b.name}
+                            {b.name === striker && !b.isOut && (
+                              <Box component="span" sx={{ color: BRAND_COLORS.green, fontWeight: 900, ml: 0.4 }}>
+                                *
+                              </Box>
+                            )}
+                          </Typography>
+                          {b.name === striker && !b.isOut && (
+                            <Chip
+                              size="small"
+                              label="Striker"
+                              sx={{ height: 18, fontSize: '0.62rem', bgcolor: BRAND_COLORS.greenPale, color: BRAND_COLORS.green }}
+                            />
+                          )}
+                        </Stack>
                       </TableCell>
                       <TableCell>
                         <Typography variant="caption" color={b.isOut ? 'text.secondary' : 'success.dark'} fontWeight={b.isOut ? 400 : 600}>
@@ -140,22 +155,36 @@ export const ScorecardTables: React.FC<{ innings: InningsDetail; striker?: strin
                   </TableCell>
                 </TableRow>
               ) : (
-                innings.bowling.map((bw) => (
-                  <TableRow key={bw.name}>
-                    <TableCell><strong>{bw.name}</strong></TableCell>
-                    <TableCell align="right">{bw.overs}</TableCell>
-                    <TableCell align="right">{bw.maidens}</TableCell>
-                    <TableCell align="right">{bw.runs}</TableCell>
-                    <TableCell align="right">
-                      <Typography variant="body2" fontWeight={800} color={bw.wickets > 0 ? 'error.main' : 'text.primary'}>
-                        {bw.wickets}
-                      </Typography>
-                    </TableCell>
-                    <TableCell align="right">{bw.wides}</TableCell>
-                    <TableCell align="right">{bw.noBalls}</TableCell>
-                    <TableCell align="right">{bw.economy.toFixed(2)}</TableCell>
-                  </TableRow>
-                ))
+                innings.bowling.map((bw) => {
+                  const isCurrent = Boolean(currentBowler && bw.name === currentBowler);
+                  return (
+                    <TableRow key={bw.name} sx={{ bgcolor: isCurrent ? 'rgba(245, 158, 11, 0.08)' : 'inherit' }}>
+                      <TableCell>
+                        <Stack direction="row" spacing={0.75} alignItems="center">
+                          <strong>{bw.name}</strong>
+                          {isCurrent && (
+                            <Chip
+                              size="small"
+                              label="Bowling"
+                              sx={{ height: 18, fontSize: '0.62rem', bgcolor: '#FEF3C7', color: '#92400E' }}
+                            />
+                          )}
+                        </Stack>
+                      </TableCell>
+                      <TableCell align="right">{bw.overs}</TableCell>
+                      <TableCell align="right">{bw.maidens}</TableCell>
+                      <TableCell align="right">{bw.runs}</TableCell>
+                      <TableCell align="right">
+                        <Typography variant="body2" fontWeight={800} color={bw.wickets > 0 ? 'error.main' : 'text.primary'}>
+                          {bw.wickets}
+                        </Typography>
+                      </TableCell>
+                      <TableCell align="right">{bw.wides}</TableCell>
+                      <TableCell align="right">{bw.noBalls}</TableCell>
+                      <TableCell align="right">{bw.economy.toFixed(2)}</TableCell>
+                    </TableRow>
+                  );
+                })
               )}
             </TableBody>
           </Table>

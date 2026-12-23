@@ -8,6 +8,8 @@ from app.services.live_sync_service import (
     get_live_feed_status,
     sync_current_matches,
     sync_match_details,
+    sync_match_info,
+    sync_match_squads,
 )
 from app.services.providers.cricketdata import CricketDataError
 
@@ -34,6 +36,19 @@ async def trigger_sync_matches(
         raise BadRequestError(str(exc))
 
 
+@router.post("/sync-info/{match_id}")
+async def trigger_sync_match_info(
+    match_id: str,
+    _admin: dict = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+):
+    """Fetch complete match info (toss, winner, venue, hasSquad, bbbEnabled) — 1 API hit."""
+    try:
+        return await sync_match_info(db, match_id)
+    except CricketDataError as exc:
+        raise BadRequestError(str(exc))
+
+
 @router.post("/sync-match/{match_id}")
 async def trigger_sync_match_details(
     match_id: str,
@@ -47,5 +62,18 @@ async def trigger_sync_match_details(
     """
     try:
         return await sync_match_details(db, match_id, include_bbb=include_bbb)
+    except CricketDataError as exc:
+        raise BadRequestError(str(exc))
+
+
+@router.post("/sync-squads/{match_id}")
+async def trigger_sync_match_squads(
+    match_id: str,
+    _admin: dict = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+):
+    """Sync both team squads for a real CricketData.org match (1 API hit)."""
+    try:
+        return await sync_match_squads(db, match_id)
     except CricketDataError as exc:
         raise BadRequestError(str(exc))
