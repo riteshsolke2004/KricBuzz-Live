@@ -20,7 +20,7 @@ import {
   ToggleButtonGroup,
   Typography,
 } from '@mui/material';
-import { Award, Trophy } from 'lucide-react';
+import { Award, Crown, Trophy } from 'lucide-react';
 import { api, extractErrorMessage } from '../services/api';
 import { BRAND_COLORS } from '../theme/theme';
 import type { LeaderboardResponse, MatchSummary } from '../types';
@@ -57,80 +57,121 @@ export const LeaderboardPage: React.FC = () => {
 
   const entries = data?.entries ?? [];
   const top3 = entries.slice(0, 3);
-  const medalColors = ['#F59E0B', '#94A3B8', '#CD7F32'];
+  // Display in Olympic podium order on desktop: #2 left, #1 center, #3 right
+  const podiumSlots =
+    top3.length === 3
+      ? [
+          { entry: top3[1], color: BRAND_COLORS.silver, height: 240, order: { xs: 2, sm: 1 }, isChamp: false },
+          { entry: top3[0], color: BRAND_COLORS.gold, height: 278, order: { xs: 1, sm: 2 }, isChamp: true },
+          { entry: top3[2], color: BRAND_COLORS.bronze, height: 222, order: { xs: 3, sm: 3 }, isChamp: false },
+        ]
+      : top3.map((entry, i) => ({
+          entry,
+          color: i === 0 ? BRAND_COLORS.gold : i === 1 ? BRAND_COLORS.silver : BRAND_COLORS.bronze,
+          height: i === 0 ? 270 : 235,
+          order: { xs: i + 1, sm: i + 1 },
+          isChamp: i === 0,
+        }));
 
   return (
     <Stack spacing={3.5}>
-      <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" alignItems={{ md: 'center' }} spacing={2}>
-        <Box>
-          <Stack direction="row" spacing={1} alignItems="center">
-            <Trophy size={26} color={BRAND_COLORS.gold} />
-            <Typography variant="h4" fontWeight={800} color="secondary.main">
-              Prediction Leaderboard
+      <Box
+        className="stadium-hero"
+        sx={{ borderRadius: 4, p: { xs: 2.5, md: 3.5 }, color: '#FFFFFF' }}
+      >
+        <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" alignItems={{ md: 'center' }} spacing={2}>
+          <Box>
+            <Stack direction="row" spacing={1.25} alignItems="center">
+              <Trophy size={28} color={BRAND_COLORS.gold} />
+              <Typography variant="h4" fontWeight={800}>
+                Prediction Leaderboard
+              </Typography>
+            </Stack>
+            <Typography variant="body2" sx={{ color: 'rgba(255,255,255,0.72)', mt: 0.5 }}>
+              Exact over bucket: +10 pts • Adjacent bucket: +3 pts • Tie-aware competition ranking
             </Typography>
-          </Stack>
-          <Typography variant="body2" color="text.secondary">
-            Exact over bucket: +10 pts • Adjacent bucket: +3 pts • Tie-aware competition ranking
-          </Typography>
-        </Box>
+          </Box>
 
-        <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap">
-          <ToggleButtonGroup
-            size="small"
-            exclusive
-            value={scope}
-            onChange={(_, v) => v && setScope(v)}
-            sx={{ bgcolor: '#FFFFFF' }}
-          >
-            <ToggleButton value="overall">Overall</ToggleButton>
-            <ToggleButton value="match">By Match</ToggleButton>
-          </ToggleButtonGroup>
-
-          {scope === 'match' && (
-            <TextField
-              select
+          <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap">
+            <ToggleButtonGroup
               size="small"
-              value={selectedMatchId}
-              onChange={(e) => setSelectedMatchId(e.target.value)}
-              sx={{ minWidth: 250, bgcolor: '#FFFFFF' }}
+              exclusive
+              value={scope}
+              onChange={(_, v) => v && setScope(v)}
+              sx={{
+                bgcolor: 'rgba(255,255,255,0.1)',
+                borderRadius: 2.5,
+                '& .MuiToggleButton-root': {
+                  color: 'rgba(255,255,255,0.78)',
+                  borderColor: 'rgba(255,255,255,0.18)',
+                  px: 2,
+                  '&.Mui-selected': {
+                    bgcolor: BRAND_COLORS.greenLight,
+                    color: BRAND_COLORS.navyDark,
+                    fontWeight: 800,
+                  },
+                },
+              }}
             >
-              {matches.map((m) => (
-                <MenuItem key={m.id} value={m.id}>
-                  {m.title}
-                </MenuItem>
-              ))}
-            </TextField>
-          )}
+              <ToggleButton value="overall">Overall</ToggleButton>
+              <ToggleButton value="match">By Match</ToggleButton>
+            </ToggleButtonGroup>
+
+            {scope === 'match' && (
+              <TextField
+                select
+                size="small"
+                value={selectedMatchId}
+                onChange={(e) => setSelectedMatchId(e.target.value)}
+                sx={{ minWidth: 250, bgcolor: '#FFFFFF', borderRadius: 2 }}
+              >
+                {matches.map((m) => (
+                  <MenuItem key={m.id} value={m.id}>
+                    {m.title}
+                  </MenuItem>
+                ))}
+              </TextField>
+            )}
+          </Stack>
         </Stack>
-      </Stack>
+      </Box>
 
       {error && <Alert severity="error">{error}</Alert>}
 
-      {/* Top 3 Podium Cards */}
-      {!loading && top3.length > 0 && (
-        <Grid2 container spacing={2.5} alignItems="flex-end">
-          {top3.map((entry, idx) => (
-            <Grid2 key={entry.userId} size={{ xs: 12, sm: 4 }}>
+      {/* Tiered Olympic Podium */}
+      {!loading && podiumSlots.length > 0 && (
+        <Grid2 container spacing={2.5} alignItems="flex-end" justifyContent="center">
+          {podiumSlots.map(({ entry, color, height, order, isChamp }) => (
+            <Grid2 key={entry.userId} size={{ xs: 12, sm: 4 }} sx={{ order }}>
               <Paper
                 elevation={0}
                 sx={{
+                  minHeight: { sm: height },
                   p: 3,
                   borderRadius: 4,
                   textAlign: 'center',
-                  border: `2px solid ${medalColors[idx]}`,
-                  background:
-                    idx === 0
-                      ? 'linear-gradient(145deg, #FFFBEB 0%, #FFFFFF 100%)'
-                      : '#FFFFFF',
-                  boxShadow: idx === 0 ? '0 10px 26px rgba(245,158,11,0.16)' : undefined,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'center',
+                  alignItems: 'center',
+                  border: `${isChamp ? 2.5 : 1.5}px solid ${color}`,
+                  background: isChamp
+                    ? 'linear-gradient(160deg, #FFFBEB 0%, #FFFFFF 55%, #FEF3C7 100%)'
+                    : '#FFFFFF',
+                  boxShadow: isChamp
+                    ? '0 16px 36px rgba(245, 158, 11, 0.22)'
+                    : '0 8px 22px rgba(10, 22, 40, 0.06)',
                 }}
               >
+                {isChamp && (
+                  <Crown size={28} color={BRAND_COLORS.gold} style={{ marginBottom: 4 }} />
+                )}
                 <Chip
                   size="small"
-                  icon={<Award size={14} />}
+                  icon={<Award size={13} />}
                   label={`Rank #${entry.rank}`}
                   sx={{
-                    bgcolor: medalColors[idx],
+                    bgcolor: color,
                     color: '#FFFFFF',
                     fontWeight: 800,
                     mb: 1.5,
@@ -139,12 +180,12 @@ export const LeaderboardPage: React.FC = () => {
                 />
                 <Avatar
                   sx={{
-                    width: 58,
-                    height: 58,
-                    mx: 'auto',
+                    width: isChamp ? 68 : 54,
+                    height: isChamp ? 68 : 54,
                     mb: 1.25,
                     bgcolor: BRAND_COLORS.navy,
-                    fontSize: '1.35rem',
+                    border: `3px solid ${color}`,
+                    fontSize: isChamp ? '1.5rem' : '1.2rem',
                     fontWeight: 800,
                   }}
                 >
@@ -153,10 +194,17 @@ export const LeaderboardPage: React.FC = () => {
                 <Typography variant="h6" fontWeight={800}>
                   {entry.username}
                 </Typography>
-                <Typography variant="h4" fontWeight={800} sx={{ color: BRAND_COLORS.green, my: 0.5 }}>
-                  {entry.totalPoints} <span style={{ fontSize: '0.9rem', fontWeight: 600 }}>pts</span>
+                <Typography
+                  variant="h3"
+                  className="tabular-nums"
+                  sx={{ color: BRAND_COLORS.green, fontWeight: 800, my: 0.4, fontSize: isChamp ? '2.4rem' : '1.9rem' }}
+                >
+                  {entry.totalPoints}
+                  <Typography component="span" variant="caption" sx={{ ml: 0.5, fontWeight: 700, color: 'text.secondary' }}>
+                    pts
+                  </Typography>
                 </Typography>
-                <Typography variant="caption" color="text.secondary">
+                <Typography variant="caption" color="text.secondary" fontWeight={600}>
                   {entry.correctPredictions}/{entry.scoredPredictions} exact • {entry.accuracy}% accuracy
                 </Typography>
               </Paper>
@@ -166,7 +214,7 @@ export const LeaderboardPage: React.FC = () => {
       )}
 
       {/* Full Rankings Table */}
-      <Paper variant="outlined" sx={{ borderRadius: 3, overflow: 'hidden' }}>
+      <Paper variant="outlined" sx={{ borderRadius: 3.5, overflow: 'hidden' }}>
         {loading ? (
           <Box sx={{ p: 3 }}>
             <Skeleton height={44} />
@@ -186,7 +234,7 @@ export const LeaderboardPage: React.FC = () => {
               <TableHead>
                 <TableRow>
                   <TableCell width={80}>Rank</TableCell>
-                  <TableCell>Username</TableCell>
+                  <TableCell>Predictor</TableCell>
                   <TableCell align="right">Total Points</TableCell>
                   <TableCell align="right">Predictions</TableCell>
                   <TableCell align="right">Exact Hits</TableCell>
@@ -201,20 +249,22 @@ export const LeaderboardPage: React.FC = () => {
                     </TableCell>
                     <TableCell>
                       <Stack direction="row" spacing={1.25} alignItems="center">
-                        <Avatar sx={{ width: 30, height: 30, bgcolor: BRAND_COLORS.navySoft, fontSize: '0.78rem' }}>
+                        <Avatar sx={{ width: 32, height: 32, bgcolor: BRAND_COLORS.navyMid, fontSize: '0.78rem', fontWeight: 700 }}>
                           {row.username.charAt(0).toUpperCase()}
                         </Avatar>
-                        <Typography variant="body2" fontWeight={600}>{row.username}</Typography>
+                        <Typography variant="body2" fontWeight={700}>{row.username}</Typography>
                       </Stack>
                     </TableCell>
                     <TableCell align="right">
-                      <Typography variant="body2" fontWeight={800} color="primary.main">
-                        {row.totalPoints}
-                      </Typography>
+                      <Chip
+                        size="small"
+                        label={`${row.totalPoints} pts`}
+                        sx={{ bgcolor: BRAND_COLORS.greenPale, color: BRAND_COLORS.green, fontWeight: 800 }}
+                      />
                     </TableCell>
                     <TableCell align="right">{row.totalPredictions}</TableCell>
                     <TableCell align="right">{row.correctPredictions}</TableCell>
-                    <TableCell align="right">{row.accuracy.toFixed(1)}%</TableCell>
+                    <TableCell align="right"><strong>{row.accuracy.toFixed(1)}%</strong></TableCell>
                   </TableRow>
                 ))}
               </TableBody>

@@ -70,13 +70,26 @@ def _team_color(short_name: str, fallback: str) -> str:
 
 
 def _match_inning_team(inning_label: str, team_a_name: str, team_b_name: str) -> str:
-    lbl = (inning_label or "").lower()
-    if team_a_name.lower() in lbl:
-        return team_a_name
-    if team_b_name.lower() in lbl:
-        return team_b_name
-    # CricAPI typically formats like "India Inning 1"
+    # CricAPI formats like "India Inning 1" or "Thailand,Singapore Inning 1"
     cleaned = re.sub(r"\s*inning\s*\d+.*$", "", inning_label or "", flags=re.IGNORECASE).strip()
+    cl_low = cleaned.lower()
+    a_low = team_a_name.lower()
+    b_low = team_b_name.lower()
+
+    # Exact match first
+    if cl_low == a_low:
+        return team_a_name
+    if cl_low == b_low:
+        return team_b_name
+
+    # First-mentioned team (handles "Thailand,Singapore Inning 1" -> Thailand)
+    pos_a = cl_low.find(a_low)
+    pos_b = cl_low.find(b_low)
+    if pos_a != -1 and (pos_b == -1 or pos_a < pos_b):
+        return team_a_name
+    if pos_b != -1 and (pos_a == -1 or pos_b < pos_a):
+        return team_b_name
+
     return cleaned or team_a_name
 
 
@@ -141,6 +154,18 @@ def normalize_cricapi_match(raw: Dict[str, Any]) -> Dict[str, Any]:
             "legalBalls": legal_balls,
             "runRate": calc_run_rate(runs, legal_balls),
         }
+
+    # Safety guard for limited-overs matches: innings 1 & 2 cannot belong to the same team
+    if (
+        match_format in ("T10", "T20", "ODI")
+        and "1" in innings_summary
+        and "2" in innings_summary
+        and innings_summary["1"]["battingTeam"].lower() == innings_summary["2"]["battingTeam"].lower()
+    ):
+        inn1_team = innings_summary["1"]["battingTeam"]
+        innings_summary["2"]["battingTeam"] = (
+            team_b["name"] if inn1_team.lower() == team_a["name"].lower() else team_a["name"]
+        )
 
     current_innings = 2 if "2" in innings_summary else 1
     active = innings_summary.get(str(current_innings))

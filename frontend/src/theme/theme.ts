@@ -1,22 +1,30 @@
 import { createTheme } from '@mui/material/styles';
 
 export const BRAND_COLORS = {
-  navyDark: '#071120',
-  navy: '#0B1A30',
-  navySoft: '#132744',
-  green: '#009270',
-  greenLight: '#00B386',
-  greenPale: '#E6F7F2',
-  bgCanvas: '#F2F5F8',
+  navyDark: '#060E1A',
+  navy: '#0A1628',
+  navyMid: '#0F223D',
+  navySoft: '#162E52',
+  green: '#008767',
+  greenLight: '#00B88D',
+  greenGlow: '#10D9A8',
+  greenPale: '#E5F7F2',
+  bgCanvas: '#EDF1F6',
   surface: '#FFFFFF',
-  border: '#E2E8F0',
-  textPrimary: '#0F172A',
-  textSecondary: '#475569',
-  wicketRed: '#DC2626',
+  surfaceMuted: '#F6F8FB',
+  border: '#DCE3EC',
+  borderStrong: '#C5D0DE',
+  textPrimary: '#0B1220',
+  textSecondary: '#4B5B73',
+  textMuted: '#6D7E96',
+  wicketRed: '#E11D48',
+  wicketDark: '#9F1239',
   fourBlue: '#2563EB',
   sixPurple: '#7C3AED',
   extraAmber: '#D97706',
   gold: '#F59E0B',
+  silver: '#94A3B8',
+  bronze: '#C2743B',
 };
 
 export const cricketTheme = createTheme({
@@ -25,7 +33,7 @@ export const cricketTheme = createTheme({
     primary: {
       main: BRAND_COLORS.green,
       light: BRAND_COLORS.greenLight,
-      dark: '#006F55',
+      dark: '#006850',
       contrastText: '#FFFFFF',
     },
     secondary: {
@@ -55,30 +63,49 @@ export const cricketTheme = createTheme({
   },
   typography: {
     fontFamily: '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-    h1: { fontFamily: '"Plus Jakarta Sans", "Inter", sans-serif', fontWeight: 800 },
-    h2: { fontFamily: '"Plus Jakarta Sans", "Inter", sans-serif', fontWeight: 800 },
-    h3: { fontFamily: '"Plus Jakarta Sans", "Inter", sans-serif', fontWeight: 700 },
-    h4: { fontFamily: '"Plus Jakarta Sans", "Inter", sans-serif', fontWeight: 700 },
-    h5: { fontFamily: '"Plus Jakarta Sans", "Inter", sans-serif', fontWeight: 700 },
-    h6: { fontFamily: '"Plus Jakarta Sans", "Inter", sans-serif', fontWeight: 700 },
-    button: { textTransform: 'none', fontWeight: 600 },
+    h1: { fontFamily: '"Plus Jakarta Sans", "Inter", sans-serif', fontWeight: 800, letterSpacing: '-0.03em' },
+    h2: { fontFamily: '"Plus Jakarta Sans", "Inter", sans-serif', fontWeight: 800, letterSpacing: '-0.025em' },
+    h3: { fontFamily: '"Plus Jakarta Sans", "Inter", sans-serif', fontWeight: 800, letterSpacing: '-0.025em' },
+    h4: { fontFamily: '"Plus Jakarta Sans", "Inter", sans-serif', fontWeight: 800, letterSpacing: '-0.02em' },
+    h5: { fontFamily: '"Plus Jakarta Sans", "Inter", sans-serif', fontWeight: 700, letterSpacing: '-0.015em' },
+    h6: { fontFamily: '"Plus Jakarta Sans", "Inter", sans-serif', fontWeight: 700, letterSpacing: '-0.01em' },
+    subtitle1: { fontWeight: 600 },
+    subtitle2: { fontWeight: 600 },
+    button: { textTransform: 'none', fontWeight: 600, letterSpacing: '-0.01em' },
   },
   shape: {
-    borderRadius: 12,
+    borderRadius: 4,
   },
   components: {
+    MuiCssBaseline: {
+      styleOverrides: {
+        body: {
+          backgroundColor: BRAND_COLORS.bgCanvas,
+          color: BRAND_COLORS.textPrimary,
+        },
+      },
+    },
+    MuiOutlinedInput: {
+      styleOverrides: {
+        root: {
+          borderRadius: 10,
+        },
+      },
+    },
     MuiButton: {
       styleOverrides: {
         root: {
           borderRadius: 10,
           boxShadow: 'none',
           paddingInline: 18,
-          '&:hover': { boxShadow: 'none' },
+          transition: 'all 0.16s ease',
+          '&:hover': { boxShadow: '0 4px 12px rgba(10, 22, 40, 0.08)' },
         },
         containedPrimary: {
           background: `linear-gradient(135deg, ${BRAND_COLORS.green} 0%, ${BRAND_COLORS.greenLight} 100%)`,
           '&:hover': {
-            background: `linear-gradient(135deg, #007D60 0%, ${BRAND_COLORS.green} 100%)`,
+            background: `linear-gradient(135deg, #007559 0%, ${BRAND_COLORS.green} 100%)`,
+            boxShadow: '0 6px 16px rgba(0, 135, 103, 0.28)',
           },
         },
       },
@@ -88,7 +115,7 @@ export const cricketTheme = createTheme({
         root: {
           borderRadius: 16,
           border: `1px solid ${BRAND_COLORS.border}`,
-          boxShadow: '0 2px 10px rgba(11, 26, 48, 0.04)',
+          boxShadow: '0 1px 3px rgba(10, 22, 40, 0.04), 0 6px 18px rgba(10, 22, 40, 0.035)',
           backgroundImage: 'none',
         },
       },
@@ -98,12 +125,15 @@ export const cricketTheme = createTheme({
         root: {
           backgroundImage: 'none',
         },
+        outlined: {
+          borderColor: BRAND_COLORS.border,
+        },
       },
     },
     MuiChip: {
       styleOverrides: {
         root: {
-          fontWeight: 600,
+          fontWeight: 700,
           borderRadius: 8,
         },
       },
@@ -112,11 +142,16 @@ export const cricketTheme = createTheme({
       styleOverrides: {
         head: {
           fontWeight: 700,
-          fontSize: '0.75rem',
+          fontSize: '0.72rem',
           textTransform: 'uppercase',
-          letterSpacing: '0.04em',
+          letterSpacing: '0.06em',
           color: BRAND_COLORS.textSecondary,
-          backgroundColor: '#F8FAFC',
+          backgroundColor: '#F3F6FA',
+          borderBottom: `1px solid ${BRAND_COLORS.border}`,
+        },
+        body: {
+          borderBottom: '1px solid #EEF2F7',
+          fontVariantNumeric: 'tabular-nums',
         },
       },
     },
@@ -125,8 +160,8 @@ export const cricketTheme = createTheme({
         root: {
           textTransform: 'none',
           fontWeight: 600,
-          fontSize: '0.9rem',
-          minHeight: 46,
+          fontSize: '0.88rem',
+          minHeight: 48,
         },
       },
     },

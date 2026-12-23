@@ -18,6 +18,7 @@
 - [x] Phase 9: Admin Dashboard (match creation with squads, lifecycle controls, ball simulator, live preview)
 - [x] Phase 10: Tests, Seed Script, Frontend Production Build & README
 - [x] Phase 11: CricketData.org (CricAPI) Free-Tier Hybrid Adapter (quota guard, `api_usage` collection, partial unique external IDs, manual Admin sync panel, real team logo & `LIVE_API` badges)
+- [x] Phase 12: Broadcast UI/UX Redesign (horizontal LiveScoreTicker strip, stadium-grid hero cards, upgraded MatchCard with accent ribbons & tabular scores, HomePage portal with filters & Top Predictors sidebar, MatchCentre live on-field striker/bowler stat cards & End-of-Over summary banners, Olympic-style tiered Leaderboard podium)
 
 ## Issues Found & Fixed During QA
 1. `email-validator` rejected `.local` seed email addresses -> migrated all default emails to `.com`.

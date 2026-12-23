@@ -3,7 +3,6 @@ import {
   Alert,
   Box,
   Chip,
-  Divider,
   Grid2,
   Paper,
   Skeleton,
@@ -156,7 +155,7 @@ export const MatchCentrePage: React.FC = () => {
   if (loading) {
     return (
       <Stack spacing={2.5}>
-        <Skeleton variant="rounded" height={200} sx={{ borderRadius: 4 }} />
+        <Skeleton variant="rounded" height={230} sx={{ borderRadius: 4 }} />
         <Skeleton variant="rounded" height={420} sx={{ borderRadius: 4 }} />
       </Stack>
     );
@@ -172,6 +171,25 @@ export const MatchCentrePage: React.FC = () => {
   const commentaryMap = new Map(commentary.map((c) => [c.sequenceNumber, c]));
   const ballsNewestFirst = [...balls].sort((a, b) => b.sequenceNumber - a.sequenceNumber);
 
+  // Lookup live stats for active striker, non-striker, and bowler
+  const strikerStat = activeInn?.batting.find((b) => b.name === scorecard.striker);
+  const nonStrikerStat = activeInn?.batting.find((b) => b.name === scorecard.nonStriker);
+  const bowlerStat = activeInn?.bowling.find((b) => b.name === scorecard.currentBowler);
+
+  // Over summaries lookup for Cricbuzz-style End-of-Over divider banners
+  const overSummaryMap = new Map<string, typeof activeInn.overSummaries[number]>();
+  for (const inn of scorecard.innings) {
+    for (const ov of inn.overSummaries) {
+      overSummaryMap.set(`${inn.innings}-${ov.overNumber}`, ov);
+    }
+  }
+
+  // Projected score for 1st innings
+  const projectedScore =
+    scorecard.currentInnings === 1 && cs.runRate > 0 && cs.legalBalls >= 6
+      ? Math.round(cs.runRate * scorecard.totalOvers)
+      : null;
+
   const wsBadgeProps = {
     LIVE: { label: 'WS LIVE', color: '#065F46', bg: '#D1FAE5', icon: <Wifi size={13} /> },
     REPLAYING: { label: 'SYNCING...', color: '#1E40AF', bg: '#DBEAFE', icon: <Radio size={13} /> },
@@ -182,28 +200,34 @@ export const MatchCentrePage: React.FC = () => {
 
   return (
     <Stack spacing={3}>
-      {/* Broadcast Scoreboard Header */}
+      {/* Stadium Broadcast Scoreboard Header */}
       <Box
+        className="stadium-hero"
         sx={{
           borderRadius: 4,
           p: { xs: 2.5, md: 3.5 },
-          background: `linear-gradient(135deg, ${BRAND_COLORS.navyDark} 0%, ${BRAND_COLORS.navy} 65%, #064E3B 100%)`,
           color: '#FFFFFF',
-          boxShadow: '0 12px 30px rgba(7, 17, 32, 0.16)',
+          boxShadow: '0 18px 40px rgba(6, 14, 26, 0.2)',
+          border: '1px solid rgba(255,255,255,0.08)',
         }}
       >
         {/* Top Metadata Row */}
         <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1} sx={{ mb: 2 }}>
           <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-            {scorecard.status === 'LIVE' && (
+            {scorecard.status === 'LIVE' ? (
               <Chip
                 size="small"
-                icon={<span className="live-dot" style={{ marginLeft: 8 }} />}
+                icon={<span className="live-dot-bright" style={{ marginLeft: 8 }} />}
                 label="LIVE"
-                sx={{ bgcolor: '#FEE2E2', color: '#B91C1C', fontWeight: 800, height: 24 }}
+                sx={{
+                  bgcolor: 'rgba(225, 29, 72, 0.25)',
+                  color: '#FECDD3',
+                  border: '1px solid rgba(251, 113, 133, 0.45)',
+                  fontWeight: 800,
+                  height: 24,
+                }}
               />
-            )}
-            {scorecard.status !== 'LIVE' && (
+            ) : (
               <Chip size="small" label={scorecard.status} sx={{ bgcolor: 'rgba(255,255,255,0.16)', color: '#FFF', height: 24 }} />
             )}
             <Chip
@@ -212,14 +236,8 @@ export const MatchCentrePage: React.FC = () => {
                 scorecard.dataSource === 'LIVE_API' ? 'CricketData.org' : 'Simulated'
               }`}
               sx={{
-                bgcolor:
-                  scorecard.dataSource === 'LIVE_API'
-                    ? 'rgba(0, 179, 134, 0.25)'
-                    : 'rgba(255,255,255,0.1)',
-                color:
-                  scorecard.dataSource === 'LIVE_API'
-                    ? '#5EEAD4'
-                    : 'rgba(255,255,255,0.88)',
+                bgcolor: scorecard.dataSource === 'LIVE_API' ? 'rgba(16, 217, 168, 0.2)' : 'rgba(255,255,255,0.1)',
+                color: scorecard.dataSource === 'LIVE_API' ? '#5EEAD4' : 'rgba(255,255,255,0.88)',
                 height: 24,
               }}
             />
@@ -228,70 +246,71 @@ export const MatchCentrePage: React.FC = () => {
                 Synced {formatTime(scorecard.lastSyncedAt)}
               </Typography>
             )}
-            <Stack direction="row" spacing={0.5} alignItems="center" sx={{ color: 'rgba(255,255,255,0.72)' }}>
-              <MapPin size={13} />
-              <Typography variant="caption">{scorecard.venue}</Typography>
-            </Stack>
           </Stack>
 
-          {/* WebSocket Connection Status + Sequence */}
-          <Stack direction="row" spacing={1} alignItems="center">
-            <Chip
-              size="small"
-              icon={wsBadgeProps.icon}
-              label={`${wsBadgeProps.label} • Seq #${lastSequence}`}
-              sx={{
-                bgcolor: wsBadgeProps.bg,
-                color: wsBadgeProps.color,
-                fontWeight: 700,
-                fontSize: '0.72rem',
-                height: 24,
-                '& .MuiChip-icon': { color: wsBadgeProps.color },
-              }}
-            />
-          </Stack>
+          <Chip
+            size="small"
+            icon={wsBadgeProps.icon}
+            label={`${wsBadgeProps.label} • Seq #${lastSequence}`}
+            sx={{
+              bgcolor: wsBadgeProps.bg,
+              color: wsBadgeProps.color,
+              fontWeight: 800,
+              fontSize: '0.7rem',
+              height: 24,
+              '& .MuiChip-icon': { color: wsBadgeProps.color },
+            }}
+          />
         </Stack>
 
-        <Typography variant="h6" sx={{ color: 'rgba(255,255,255,0.82)', fontWeight: 600, mb: 1.5 }}>
+        <Typography variant="subtitle1" sx={{ color: 'rgba(255,255,255,0.78)', fontWeight: 600, mb: 0.5 }}>
           {scorecard.title}
         </Typography>
+        <Stack direction="row" spacing={0.6} alignItems="center" sx={{ color: 'rgba(255,255,255,0.55)', mb: 2 }}>
+          <MapPin size={13} />
+          <Typography variant="caption">{scorecard.venue}</Typography>
+        </Stack>
 
         {/* Main Score Row */}
-        <Grid2 container spacing={2} alignItems="center">
+        <Grid2 container spacing={2.5} alignItems="center">
           <Grid2 size={{ xs: 12, md: 7 }}>
             <Stack direction="row" spacing={2} alignItems="baseline" flexWrap="wrap">
-              <Typography variant="h3" sx={{ fontWeight: 800, letterSpacing: '-0.02em' }}>
-                {scorecard.battingTeam}{' '}
-                <span style={{ color: '#5EEAD4' }}>
-                  {cs.runs}/{cs.wickets}
-                </span>
+              <Typography variant="h4" sx={{ fontWeight: 800, letterSpacing: '-0.02em' }}>
+                {scorecard.battingTeam}
               </Typography>
-              <Typography variant="h6" sx={{ color: 'rgba(255,255,255,0.78)', fontWeight: 600 }}>
+              <Typography
+                variant="h2"
+                className="tabular-nums"
+                sx={{ fontWeight: 800, color: BRAND_COLORS.greenGlow, fontSize: { xs: '2.4rem', md: '3.2rem' }, lineHeight: 1 }}
+              >
+                {cs.runs}/{cs.wickets}
+              </Typography>
+              <Typography variant="h6" className="tabular-nums" sx={{ color: 'rgba(255,255,255,0.78)', fontWeight: 600 }}>
                 ({cs.overs} ov)
               </Typography>
             </Stack>
 
-            {/* Innings 1 reference during 2nd innings */}
             {scorecard.inningsSummary['1'] && scorecard.currentInnings === 2 && (
-              <Typography variant="body2" sx={{ color: 'rgba(255,255,255,0.72)', mt: 0.5 }}>
-                1st Inn: {scorecard.inningsSummary['1'].battingTeam}{' '}
+              <Typography variant="body2" className="tabular-nums" sx={{ color: 'rgba(255,255,255,0.75)', mt: 0.75 }}>
+                1st Inn: <strong>{scorecard.inningsSummary['1'].battingTeam}</strong>{' '}
                 {scorecard.inningsSummary['1'].runs}/{scorecard.inningsSummary['1'].wickets} (
-                {scorecard.inningsSummary['1'].overs}) • Target: <strong>{scorecard.target}</strong>
+                {scorecard.inningsSummary['1'].overs}) • Target: <strong style={{ color: '#FDE68A' }}>{scorecard.target}</strong>
               </Typography>
             )}
 
             {scorecard.result && (
               <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mt: 1 }}>
                 <Trophy size={16} color="#FCD34D" />
-                <Typography variant="subtitle2" sx={{ color: '#FCD34D', fontWeight: 700 }}>
+                <Typography variant="subtitle2" sx={{ color: '#FCD34D', fontWeight: 800 }}>
                   {scorecard.result}
                 </Typography>
               </Stack>
             )}
           </Grid2>
 
+          {/* Broadcast Stat Tiles */}
           <Grid2 size={{ xs: 12, md: 5 }}>
-            <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap justifyContent={{ md: 'flex-end' }}>
+            <Stack direction="row" spacing={1.25} flexWrap="wrap" useFlexGap justifyContent={{ md: 'flex-end' }}>
               {[
                 { label: 'CRR', value: cs.runRate.toFixed(2) },
                 ...(cs.requiredRunRate !== null && cs.target
@@ -299,6 +318,8 @@ export const MatchCentrePage: React.FC = () => {
                       { label: 'RRR', value: cs.requiredRunRate.toFixed(2) },
                       { label: 'Need', value: `${cs.runsRequired ?? 0} (${cs.ballsRemaining ?? 0}b)` },
                     ]
+                  : projectedScore !== null
+                  ? [{ label: 'Proj. Score', value: `${projectedScore}` }]
                   : []),
                 { label: 'Innings', value: `${scorecard.currentInnings} / 2` },
               ].map((stat) => (
@@ -306,17 +327,18 @@ export const MatchCentrePage: React.FC = () => {
                   key={stat.label}
                   sx={{
                     px: 2,
-                    py: 1,
+                    py: 1.15,
                     borderRadius: 2.5,
                     bgcolor: 'rgba(255,255,255,0.08)',
                     border: '1px solid rgba(255,255,255,0.12)',
-                    minWidth: 78,
+                    backdropFilter: 'blur(6px)',
+                    minWidth: 84,
                   }}
                 >
-                  <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.65)', display: 'block' }}>
+                  <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)', fontSize: '0.66rem', textTransform: 'uppercase', letterSpacing: '0.06em', display: 'block' }}>
                     {stat.label}
                   </Typography>
-                  <Typography variant="subtitle1" fontWeight={800}>
+                  <Typography variant="h6" className="tabular-nums" sx={{ fontWeight: 800, lineHeight: 1.2 }}>
                     {stat.value}
                   </Typography>
                 </Box>
@@ -325,32 +347,70 @@ export const MatchCentrePage: React.FC = () => {
           </Grid2>
         </Grid2>
 
-        {/* Active Striker / Non-Striker / Bowler Strip */}
+        {/* On-Field Live Players Strip (Batters + Bowler) */}
         {(scorecard.striker || scorecard.currentBowler) && (
-          <Stack
-            direction="row"
-            spacing={3}
-            flexWrap="wrap"
-            useFlexGap
-            sx={{ mt: 2.25, pt: 2, borderTop: '1px solid rgba(255,255,255,0.12)' }}
-          >
-            <Typography variant="body2" sx={{ color: 'rgba(255,255,255,0.9)' }}>
-              <strong>Striker:</strong> {scorecard.striker || '—'} *
-            </Typography>
-            <Typography variant="body2" sx={{ color: 'rgba(255,255,255,0.75)' }}>
-              <strong>Non-Striker:</strong> {scorecard.nonStriker || '—'}
-            </Typography>
-            <Typography variant="body2" sx={{ color: '#5EEAD4' }}>
-              <strong>Bowler:</strong> {scorecard.currentBowler || '—'}
-            </Typography>
-          </Stack>
+          <Grid2 container spacing={1.5} sx={{ mt: 2.5, pt: 2, borderTop: '1px solid rgba(255,255,255,0.12)' }}>
+            {scorecard.striker && (
+              <Grid2 size={{ xs: 12, sm: 4 }}>
+                <Box sx={{ px: 1.75, py: 1.1, borderRadius: 2.5, bgcolor: 'rgba(16, 217, 168, 0.14)', border: '1px solid rgba(16, 217, 168, 0.3)' }}>
+                  <Typography variant="caption" sx={{ color: '#5EEAD4', fontSize: '0.65rem', fontWeight: 800, letterSpacing: '0.06em' }}>
+                    ON STRIKE
+                  </Typography>
+                  <Stack direction="row" justifyContent="space-between" alignItems="baseline">
+                    <Typography variant="body2" fontWeight={800} noWrap>{scorecard.striker} *</Typography>
+                    {strikerStat && (
+                      <Typography variant="caption" className="tabular-nums" sx={{ color: '#FFFFFF', fontWeight: 700 }}>
+                        {strikerStat.runs} ({strikerStat.balls}) • SR {strikerStat.strikeRate.toFixed(0)}
+                      </Typography>
+                    )}
+                  </Stack>
+                </Box>
+              </Grid2>
+            )}
+            {scorecard.nonStriker && (
+              <Grid2 size={{ xs: 12, sm: 4 }}>
+                <Box sx={{ px: 1.75, py: 1.1, borderRadius: 2.5, bgcolor: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.1)' }}>
+                  <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.55)', fontSize: '0.65rem', fontWeight: 700, letterSpacing: '0.06em' }}>
+                    NON-STRIKER
+                  </Typography>
+                  <Stack direction="row" justifyContent="space-between" alignItems="baseline">
+                    <Typography variant="body2" fontWeight={600} noWrap>{scorecard.nonStriker}</Typography>
+                    {nonStrikerStat && (
+                      <Typography variant="caption" className="tabular-nums" sx={{ color: 'rgba(255,255,255,0.75)' }}>
+                        {nonStrikerStat.runs} ({nonStrikerStat.balls})
+                      </Typography>
+                    )}
+                  </Stack>
+                </Box>
+              </Grid2>
+            )}
+            {scorecard.currentBowler && (
+              <Grid2 size={{ xs: 12, sm: 4 }}>
+                <Box sx={{ px: 1.75, py: 1.1, borderRadius: 2.5, bgcolor: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.1)' }}>
+                  <Typography variant="caption" sx={{ color: '#FDE68A', fontSize: '0.65rem', fontWeight: 800, letterSpacing: '0.06em' }}>
+                    BOWLING
+                  </Typography>
+                  <Stack direction="row" justifyContent="space-between" alignItems="baseline">
+                    <Typography variant="body2" fontWeight={700} noWrap>{scorecard.currentBowler}</Typography>
+                    {bowlerStat && (
+                      <Typography variant="caption" className="tabular-nums" sx={{ color: 'rgba(255,255,255,0.85)', fontWeight: 600 }}>
+                        {bowlerStat.wickets}-{bowlerStat.runs} ({bowlerStat.overs})
+                      </Typography>
+                    )}
+                  </Stack>
+                </Box>
+              </Grid2>
+            )}
+          </Grid2>
         )}
       </Box>
 
       {/* Current Over Bar */}
-      <Paper variant="outlined" sx={{ px: 2.5, py: 1.75, borderRadius: 3 }}>
-        <CurrentOverBar balls={scorecard.lastSixDeliveries} title="Last 6 Legal Deliveries" />
-      </Paper>
+      {scorecard.lastSixDeliveries.length > 0 && (
+        <Paper variant="outlined" sx={{ px: 2.5, py: 1.6, borderRadius: 3, bgcolor: '#FFFFFF' }}>
+          <CurrentOverBar balls={scorecard.lastSixDeliveries} title="Last 6 Legal Deliveries" />
+        </Paper>
+      )}
 
       {/* Main Content Grid */}
       <Grid2 container spacing={3}>
@@ -361,7 +421,7 @@ export const MatchCentrePage: React.FC = () => {
               onChange={(_, v) => setTab(v)}
               variant="scrollable"
               scrollButtons="auto"
-              sx={{ px: 1, borderBottom: `1px solid ${BRAND_COLORS.border}`, bgcolor: '#FFFFFF' }}
+              sx={{ px: 1, bgcolor: '#FFFFFF' }}
             >
               <Tab icon={<Radio size={15} />} iconPosition="start" label="Commentary" />
               <Tab icon={<ClipboardList size={15} />} iconPosition="start" label="Scorecard" />
@@ -372,17 +432,19 @@ export const MatchCentrePage: React.FC = () => {
             </Tabs>
           </Paper>
 
-          {/* TAB 0: Ball-by-Ball Commentary */}
+          {/* TAB 0: Cricbuzz-style Ball-by-Ball Commentary with End-of-Over Summary Banners */}
           {tab === 0 && (
             <Stack spacing={1.5}>
               {ballsNewestFirst.length === 0 ? (
                 <Paper variant="outlined" sx={{ p: 4, textAlign: 'center', borderRadius: 3 }}>
                   <Typography variant="body2" color="text.secondary">
-                    No deliveries bowled yet. Once the admin starts simulating, ball-by-ball commentary will stream here live.
+                    {scorecard.dataSource === 'LIVE_API'
+                      ? 'This CricketData.org match is synced at scorecard level. Open the Scorecard tab for full batting and bowling tables.'
+                      : 'No deliveries bowled yet. Once the admin starts simulating, ball-by-ball commentary will stream here live.'}
                   </Typography>
                 </Paper>
               ) : (
-                ballsNewestFirst.map((b) => {
+                ballsNewestFirst.map((b, idx) => {
                   const comm = commentaryMap.get(b.sequenceNumber);
                   const badgeLabel =
                     b.wicket?.isWicket
@@ -397,77 +459,123 @@ export const MatchCentrePage: React.FC = () => {
                       ? `LB${b.extras.runs}`
                       : String(b.runs);
 
-                  return (
-                    <Paper
-                      key={b.sequenceNumber}
-                      variant="outlined"
-                      className="animate-in"
-                      sx={{
-                        p: 2,
-                        borderRadius: 3,
-                        borderLeft: b.wicket?.isWicket
-                          ? `4px solid ${BRAND_COLORS.wicketRed}`
-                          : b.deliveryType === 'SIX'
-                          ? `4px solid ${BRAND_COLORS.sixPurple}`
-                          : b.deliveryType === 'FOUR'
-                          ? `4px solid ${BRAND_COLORS.fourBlue}`
-                          : `1px solid ${BRAND_COLORS.border}`,
-                      }}
-                    >
-                      <Stack direction="row" spacing={2} alignItems="flex-start">
-                        <Stack alignItems="center" spacing={0.5} sx={{ minWidth: 46 }}>
-                          <BallPill
-                            ball={{
-                              sequenceNumber: b.sequenceNumber,
-                              label: badgeLabel,
-                              displayOver: b.displayOver,
-                              totalRuns: b.totalRuns,
-                              isLegal: b.isLegal,
-                              isWicket: Boolean(b.wicket?.isWicket),
-                              deliveryType: b.deliveryType,
-                            }}
-                            size={36}
-                          />
-                          <Typography variant="caption" fontWeight={700} color="text.secondary">
-                            {b.displayOver}
-                          </Typography>
-                        </Stack>
+                  const ovSummary = overSummaryMap.get(`${b.innings}-${b.overNumber}`);
+                  const prevBall = idx > 0 ? ballsNewestFirst[idx - 1] : null;
+                  const showEndOfOverBanner =
+                    ovSummary?.isComplete &&
+                    (!prevBall || prevBall.overNumber !== b.overNumber || prevBall.innings !== b.innings);
 
-                        <Box sx={{ flex: 1 }}>
-                          <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={0.5}>
-                            <Typography variant="subtitle2" fontWeight={700}>
-                              {b.bowler} to {b.batsman} —{' '}
-                              <span style={{ color: b.wicket?.isWicket ? BRAND_COLORS.wicketRed : BRAND_COLORS.green }}>
-                                {b.deliveryType}
-                              </span>{' '}
-                              ({b.totalRuns} run{b.totalRuns === 1 ? '' : 's'})
+                  return (
+                    <React.Fragment key={b.sequenceNumber}>
+                      {showEndOfOverBanner && ovSummary && (
+                        <Paper
+                          elevation={0}
+                          sx={{
+                            px: 2.25,
+                            py: 1.25,
+                            borderRadius: 2.5,
+                            bgcolor: BRAND_COLORS.navy,
+                            color: '#FFFFFF',
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            flexWrap: 'wrap',
+                            gap: 1,
+                          }}
+                        >
+                          <Stack direction="row" spacing={1.5} alignItems="center">
+                            <Chip
+                              size="small"
+                              label={`OVER ${ovSummary.overNumber}`}
+                              sx={{ bgcolor: BRAND_COLORS.greenLight, color: BRAND_COLORS.navyDark, fontWeight: 800, height: 22 }}
+                            />
+                            <Typography variant="body2" fontWeight={700} className="tabular-nums">
+                              {ovSummary.runs} run{ovSummary.runs === 1 ? '' : 's'}
+                              {ovSummary.wickets > 0 ? ` • ${ovSummary.wickets} wkt` : ''}
                             </Typography>
-                            <Typography variant="caption" color="text.secondary">
-                              Inn {b.innings} • #{b.sequenceNumber} • {formatTime(b.timestamp)}
+                            <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.68)' }}>
+                              Bowler: {ovSummary.bowler}
+                            </Typography>
+                          </Stack>
+                          <Typography variant="subtitle2" className="tabular-nums" sx={{ color: '#5EEAD4', fontWeight: 800 }}>
+                            Total: {ovSummary.cumulativeRuns}
+                          </Typography>
+                        </Paper>
+                      )}
+
+                      <Paper
+                        variant="outlined"
+                        className="animate-in"
+                        sx={{
+                          p: 2,
+                          borderRadius: 3,
+                          bgcolor: '#FFFFFF',
+                          borderLeft: b.wicket?.isWicket
+                            ? `4px solid ${BRAND_COLORS.wicketRed}`
+                            : b.deliveryType === 'SIX'
+                            ? `4px solid ${BRAND_COLORS.sixPurple}`
+                            : b.deliveryType === 'FOUR'
+                            ? `4px solid ${BRAND_COLORS.fourBlue}`
+                            : `1px solid ${BRAND_COLORS.border}`,
+                        }}
+                      >
+                        <Stack direction="row" spacing={2} alignItems="flex-start">
+                          <Stack alignItems="center" spacing={0.5} sx={{ minWidth: 46 }}>
+                            <BallPill
+                              ball={{
+                                sequenceNumber: b.sequenceNumber,
+                                label: badgeLabel,
+                                displayOver: b.displayOver,
+                                totalRuns: b.totalRuns,
+                                isLegal: b.isLegal,
+                                isWicket: Boolean(b.wicket?.isWicket),
+                                deliveryType: b.deliveryType,
+                              }}
+                              size={36}
+                            />
+                            <Typography variant="caption" className="tabular-nums" fontWeight={800} color="text.secondary">
+                              {b.displayOver}
                             </Typography>
                           </Stack>
 
-                          {b.wicket?.isWicket && (
-                            <Typography variant="caption" sx={{ color: BRAND_COLORS.wicketRed, fontWeight: 700, display: 'block', mt: 0.25 }}>
-                              OUT: {b.wicket.playerOut} ({b.wicket.dismissalType})
-                            </Typography>
-                          )}
-
-                          {comm ? (
-                            <Stack direction="row" spacing={0.75} alignItems="flex-start" sx={{ mt: 0.75 }}>
-                              <Sparkles size={13} color={BRAND_COLORS.green} style={{ marginTop: 3, flexShrink: 0 }} />
-                              <Typography variant="body2" color="text.secondary" sx={{ lineHeight: 1.45 }}>
-                                {comm.text}
+                          <Box sx={{ flex: 1 }}>
+                            <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={0.5}>
+                              <Typography variant="subtitle2" fontWeight={700}>
+                                {b.bowler} to {b.batsman} —{' '}
+                                <span style={{ color: b.wicket?.isWicket ? BRAND_COLORS.wicketRed : BRAND_COLORS.green }}>
+                                  {b.deliveryType}
+                                </span>{' '}
+                                ({b.totalRuns} run{b.totalRuns === 1 ? '' : 's'})
+                              </Typography>
+                              <Typography variant="caption" color="text.secondary">
+                                Inn {b.innings} • {formatTime(b.timestamp)}
                               </Typography>
                             </Stack>
-                          ) : (
-                            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5, fontStyle: 'italic' }}>
-                              Generating AI commentary...
-                            </Typography>
-                          )}
-                        </Box>
-                      </Stack>
-                    </Paper>
+
+                            {b.wicket?.isWicket && (
+                              <Chip
+                                size="small"
+                                label={`WICKET: ${b.wicket.playerOut} (${b.wicket.dismissalType})`}
+                                sx={{ mt: 0.6, height: 22, bgcolor: '#FFF1F2', color: BRAND_COLORS.wicketDark, fontSize: '0.7rem' }}
+                              />
+                            )}
+
+                            {comm ? (
+                              <Stack direction="row" spacing={0.75} alignItems="flex-start" sx={{ mt: 0.75 }}>
+                                <Sparkles size={13} color={BRAND_COLORS.green} style={{ marginTop: 3, flexShrink: 0 }} />
+                                <Typography variant="body2" color="text.secondary" sx={{ lineHeight: 1.5 }}>
+                                  {comm.text}
+                                </Typography>
+                              </Stack>
+                            ) : (
+                              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5, fontStyle: 'italic' }}>
+                                Generating AI commentary...
+                              </Typography>
+                            )}
+                          </Box>
+                        </Stack>
+                      </Paper>
+                    </React.Fragment>
                   );
                 })
               )}
@@ -525,7 +633,7 @@ export const MatchCentrePage: React.FC = () => {
               matchId={scorecard.matchId}
               messages={chats}
               onMessageSent={(m) => setChats((prev) => (prev.some((x) => x.id === m.id) ? prev : [...prev, m]))}
-              height={540}
+              height={560}
             />
           </Stack>
         </Grid2>

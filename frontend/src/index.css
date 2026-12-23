@@ -6,19 +6,56 @@ html, body, #root {
   margin: 0;
   padding: 0;
   min-height: 100%;
-  background-color: #F2F5F8;
-  color: #0F172A;
+  background-color: #EDF1F6;
+  color: #0B1220;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Stadium broadcast hero surface with subtle pitch lines & spotlight glow */
+.stadium-hero {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse 65% 80% at 88% 12%, rgba(0, 184, 141, 0.24) 0%, transparent 60%),
+    radial-gradient(ellipse 50% 60% at 10% 100%, rgba(37, 99, 235, 0.16) 0%, transparent 55%),
+    linear-gradient(135deg, #060E1A 0%, #0A1628 52%, #0D2537 100%);
+}
+
+.stadium-hero::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+  background-size: 40px 40px;
+  mask-image: radial-gradient(ellipse 80% 80% at 50% 45%, black 20%, transparent 100%);
+}
+
+.stadium-hero > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* Live pulsing dot */
 @keyframes livePulse {
-  0%, 100% {
+  0% {
+    box-shadow: 0 0 0 0 rgba(225, 29, 72, 0.72);
     opacity: 1;
-    transform: scale(1);
   }
-  50% {
-    opacity: 0.45;
-    transform: scale(0.85);
+  70% {
+    box-shadow: 0 0 0 7px rgba(225, 29, 72, 0);
+    opacity: 0.85;
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(225, 29, 72, 0);
+    opacity: 1;
   }
 }
 
@@ -27,14 +64,26 @@ html, body, #root {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background-color: #EF4444;
-  animation: livePulse 1.4s ease-in-out infinite;
+  background-color: #E11D48;
+  animation: livePulse 1.6s ease-out infinite;
+  flex-shrink: 0;
 }
 
+.live-dot-bright {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: #FB7185;
+  animation: livePulse 1.6s ease-out infinite;
+  flex-shrink: 0;
+}
+
+/* Crisp entry animation for incoming balls/chats */
 @keyframes fadeSlideIn {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(8px);
   }
   to {
     opacity: 1;
@@ -43,5 +92,17 @@ html, body, #root {
 }
 
 .animate-in {
-  animation: fadeSlideIn 0.22s ease-out;
+  animation: fadeSlideIn 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Sleek horizontal scrolling for live match ticker (no clunky OS scrollbar arrows) */
+.ticker-scroll {
+  overflow-x: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  scroll-behavior: smooth;
+}
+
+.ticker-scroll::-webkit-scrollbar {
+  display: none;
 }
