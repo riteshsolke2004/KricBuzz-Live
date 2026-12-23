@@ -1,0 +1,161 @@
+import asyncio
+import logging
+from contextlib import asynccontextmanager
+from typing import Optional
+
+from fastapi import FastAPI, Query, Request, WebSocket
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from app.api import ai, auth, chat, live_feed, matches, predictions, simulator
+from app.core.config import get_settings
+from app.core.security import decode_access_token
+from app.database.mongodb import get_database, mongo
+from app.services.live_sync_service import run_live_sync_loop
+from app.services.match_service import (
+    build_and_sync_scorecard,
+    get_match_balls,
+    serialize_ball,
+)
+from app.websocket.manager import ws_manager
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)-7s | %(name)s | %(message)s",
+)
+logger = logging.getLogger("cricketlive")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    await mongo.connect()
+    s = get_settings()
+    sync_task: Optional[asyncio.Task] = None
+    if s.cricketdata_sync_enabled and s.has_cricketdata and s.data_source in ("live", "hybrid"):
+        sync_task = asyncio.create_task(run_live_sync_loop(mongo.get_db()))
+    try:
+        yield
+    finally:
+        if sync_task is not None:
+            sync_task.cancel()
+            try:
+                await sync_task
+            except asyncio.CancelledError:
+                pass
+        await mongo.close()
+
+
+settings = get_settings()
+
+app = FastAPI(
+    title="CricketLive API",
+    description=(
+        "Real-Time Cricket Match Centre backend with FastAPI, MongoDB, standard WebSockets "
+        "with replay, accurate cricket scoring engine, predictions, fan chat, and AI assistance. "
+        "All match data is explicitly simulated via the admin-controlled ball simulator."
+    ),
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins_list,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.exception_handler(Exception)
+async def global_exception_handler(_request: Request, exc: Exception):
+    logger.exception("Unhandled server error: %s", exc)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "An internal server error occurred."},
+    )
+
+
+# Register REST routers
+app.include_router(auth.router)
+app.include_router(matches.router)
+app.include_router(simulator.router)
+app.include_router(live_feed.router)
+app.include_router(predictions.router)
+app.include_router(chat.router)
+app.include_router(ai.router)
+
+
+@app.get("/health", tags=["Health"])
+async def health_check():
+    db_ok = False
+    try:
+        db = get_database()
+        await db.command("ping")
+        db_ok = True
+    except Exception:
+        db_ok = False
+    return {
+        "status": "ok" if db_ok else "degraded",
+        "database": "connected" if db_ok else "disconnected",
+        "wsConnections": await ws_manager.active_connections_count(),
+        "dataSource": "simulated",
+    }
+
+
+@app.websocket("/ws")
+async def match_websocket(
+    websocket: WebSocket,
+    matchId: str = Query(...),
+    since: int = Query(default=0, ge=0),
+    token: Optional[str] = Query(default=None),
+):
+    user_id: Optional[str] = None
+    username: Optional[str] = None
+    if token:
+        try:
+            payload = decode_access_token(token)
+            user_id = payload.get("sub")
+            username = payload.get("username")
+        except Exception:
+            # Allow read-only public viewing if token is invalid/expired
+            user_id = None
+            username = None
+
+    db = get_database()
+
+    async def load_missed_events(m_id: str, since_seq: int):
+        missed = await get_match_balls(db, m_id, since_seq=since_seq)
+        if not missed:
+            return []
+        # Attach latest scorecard on the final replayed ball (and full serialized ball on every frame)
+        latest_scorecard = await build_and_sync_scorecard(db, m_id)
+        events = []
+        last_idx = len(missed) - 1
+        for idx, b in enumerate(missed):
+            events.append({
+                "type": "ball",
+                "matchId": m_id,
+                "sequenceNumber": int(b["sequenceNumber"]),
+                "replayed": True,
+                "data": {
+                    "ball": serialize_ball(b),
+                    "scorecard": latest_scorecard if idx == last_idx else None,
+                    "overCompleted": False,
+                },
+                "timestamp": serialize_ball(b)["timestamp"],
+            })
+        return events
+
+    async def load_snapshot(m_id: str):
+        return await db.matches.find_one({"_id": m_id}, {"lastSequenceNumber": 1})
+
+    await ws_manager.handle_connection(
+        websocket=websocket,
+        match_id=matchId,
+        since=since,
+        load_missed_events=load_missed_events,
+        latest_snapshot_loader=load_snapshot,
+        user_id=user_id,
+        username=username,
+    )

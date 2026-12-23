@@ -1,0 +1,470 @@
+"""
+Quota-safe CricketData.org (CricAPI v1) REST adapter.
+
+Designed specifically for CricketData.org's free tier (100 hits/day):
+- Checks MongoDB daily budget (`api_usage`) BEFORE issuing any outbound HTTP call.
+- Updates `hitsUsed`, `hitsToday`, and `hitsLimit` from every API response.
+- Normalizes CricAPI match, scorecard, and ball-by-ball payloads into CricketLive's schema.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
+
+import httpx
+from motor.motor_asyncio import AsyncIOMotorDatabase
+
+from app.core.config import get_settings
+from app.services.cricket_engine import DEFAULT_OVERS_BY_FORMAT, calc_run_rate, calc_strike_rate
+
+logger = logging.getLogger("cricketlive.cricketdata")
+
+
+class CricketDataError(Exception):
+    """Raised when CricketData.org API fails, returns an error status, or quota is exceeded."""
+
+
+def _today_usage_id() -> str:
+    return f"cricketdata:{datetime.now(timezone.utc).strftime('%Y-%m-%d')}"
+
+
+def _map_format(raw_type: Optional[str]) -> Tuple[str, int]:
+    t = (raw_type or "t20").strip().lower()
+    if "odi" in t:
+        return "ODI", DEFAULT_OVERS_BY_FORMAT["ODI"]
+    if "test" in t:
+        return "TEST", DEFAULT_OVERS_BY_FORMAT["TEST"]
+    if "t10" in t:
+        return "T10", DEFAULT_OVERS_BY_FORMAT["T10"]
+    return "T20", DEFAULT_OVERS_BY_FORMAT["T20"]
+
+
+def _overs_str_to_legal_balls(overs_val: Any) -> int:
+    try:
+        s = str(overs_val).strip()
+        if "." in s:
+            whole, part = s.split(".", 1)
+            return max(0, int(whole) * 6 + min(5, int(part[:1] or 0)))
+        return max(0, int(float(s)) * 6)
+    except Exception:
+        return 0
+
+
+def _team_color(short_name: str, fallback: str) -> str:
+    palette = {
+        "IND": "#1E6BFF",
+        "AUS": "#F5B700",
+        "ENG": "#0A3A82",
+        "SA": "#007A4D",
+        "NZ": "#1A1D24",
+        "PAK": "#01411C",
+        "SL": "#0033A0",
+        "WI": "#7B112C",
+        "BAN": "#006A4E",
+        "AFG": "#1A4D8F",
+    }
+    return palette.get((short_name or "").upper(), fallback)
+
+
+def _match_inning_team(inning_label: str, team_a_name: str, team_b_name: str) -> str:
+    lbl = (inning_label or "").lower()
+    if team_a_name.lower() in lbl:
+        return team_a_name
+    if team_b_name.lower() in lbl:
+        return team_b_name
+    # CricAPI typically formats like "India Inning 1"
+    cleaned = re.sub(r"\s*inning\s*\d+.*$", "", inning_label or "", flags=re.IGNORECASE).strip()
+    return cleaned or team_a_name
+
+
+def normalize_cricapi_match(raw: Dict[str, Any]) -> Dict[str, Any]:
+    """Convert one item from `/currentMatches` into CricketLive match document fields."""
+    ext_id = str(raw.get("id") or "").strip()
+    teams_list = raw.get("teams") or []
+    team_info_list = raw.get("teamInfo") or []
+
+    def _build_team(idx: int, fallback_color: str) -> Dict[str, Any]:
+        info = team_info_list[idx] if idx < len(team_info_list) else {}
+        name = (info.get("name") or (teams_list[idx] if idx < len(teams_list) else f"Team {idx + 1}")).strip()
+        raw_short = info.get("shortname") or "".join(w[0] for w in name.split()[:3]) or name[:3]
+        short = raw_short.strip().upper()[:5]
+        return {
+            "name": name,
+            "shortName": short,
+            "color": _team_color(short, fallback_color),
+            "img": info.get("img") or None,
+            "players": [],
+        }
+
+    team_a = _build_team(0, "#1E6BFF")
+    team_b = _build_team(1, "#009270")
+
+    match_format, total_overs = _map_format(raw.get("matchType"))
+    started = bool(raw.get("matchStarted"))
+    ended = bool(raw.get("matchEnded"))
+    if ended:
+        status = "COMPLETED"
+    elif started:
+        status = "LIVE"
+    else:
+        status = "UPCOMING"
+
+    # Parse scheduledAt safely
+    raw_dt = raw.get("dateTimeGMT") or raw.get("date")
+    scheduled_at = datetime.now(timezone.utc)
+    if raw_dt:
+        try:
+            iso = str(raw_dt).replace("Z", "+00:00")
+            parsed = datetime.fromisoformat(iso)
+            scheduled_at = parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+        except Exception:
+            scheduled_at = datetime.now(timezone.utc)
+
+    # Parse score array
+    raw_scores = raw.get("score") or []
+    innings_summary: Dict[str, Dict[str, Any]] = {}
+    for idx, sc in enumerate(raw_scores[:2], start=1):
+        runs = int(sc.get("r", 0) or 0)
+        wickets = int(sc.get("w", 0) or 0)
+        overs_raw = sc.get("o", 0)
+        legal_balls = _overs_str_to_legal_balls(overs_raw)
+        overs_str = f"{legal_balls // 6}.{legal_balls % 6}"
+        bat_team = _match_inning_team(sc.get("inning", ""), team_a["name"], team_b["name"])
+        innings_summary[str(idx)] = {
+            "battingTeam": bat_team,
+            "runs": runs,
+            "wickets": wickets,
+            "overs": overs_str,
+            "legalBalls": legal_balls,
+            "runRate": calc_run_rate(runs, legal_balls),
+        }
+
+    current_innings = 2 if "2" in innings_summary else 1
+    active = innings_summary.get(str(current_innings))
+    inn1 = innings_summary.get("1")
+    target = (inn1["runs"] + 1) if (current_innings == 2 and inn1) else None
+
+    if active:
+        bat_team = active["battingTeam"]
+        bowl_team = team_b["name"] if bat_team == team_a["name"] else team_a["name"]
+        runs_req = max(0, target - active["runs"]) if target is not None else None
+        balls_rem = max(0, total_overs * 6 - active["legalBalls"]) if target is not None else None
+        rrr = round((runs_req * 6.0) / balls_rem, 2) if (runs_req and balls_rem) else (0.0 if target is not None else None)
+        current_score = {
+            "runs": active["runs"],
+            "wickets": active["wickets"],
+            "legalBalls": active["legalBalls"],
+            "overs": active["overs"],
+            "runRate": active["runRate"],
+            "requiredRunRate": rrr,
+            "runsRequired": runs_req,
+            "ballsRemaining": balls_rem,
+            "target": target,
+            "currentOverNumber": (active["legalBalls"] // 6) + 1,
+            "lastOverCompleted": active["legalBalls"] > 0 and active["legalBalls"] % 6 == 0,
+        }
+    else:
+        bat_team = team_a["name"]
+        bowl_team = team_b["name"]
+        current_score = {
+            "runs": 0,
+            "wickets": 0,
+            "legalBalls": 0,
+            "overs": "0.0",
+            "runRate": 0.0,
+            "requiredRunRate": None,
+            "target": None,
+            "currentOverNumber": 1,
+            "lastOverCompleted": False,
+        }
+
+    status_text = (raw.get("status") or "").strip()
+    winner = None
+    if ended and status_text:
+        for t_name in (team_a["name"], team_b["name"]):
+            if f"{t_name.lower()} won" in status_text.lower():
+                winner = t_name
+                break
+
+    return {
+        "externalMatchId": ext_id,
+        "title": (raw.get("name") or f"{team_a['name']} vs {team_b['name']}").strip(),
+        "teamA": team_a,
+        "teamB": team_b,
+        "venue": (raw.get("venue") or "TBD").strip(),
+        "matchFormat": match_format,
+        "totalOvers": total_overs,
+        "scheduledAt": scheduled_at,
+        "status": status,
+        "statusText": status_text,
+        "currentInnings": current_innings,
+        "battingTeam": bat_team,
+        "bowlingTeam": bowl_team,
+        "target": target,
+        "result": status_text if ended else None,
+        "winner": winner,
+        "currentScore": current_score,
+        "inningsSummary": {
+            k: {
+                "battingTeam": v["battingTeam"],
+                "runs": v["runs"],
+                "wickets": v["wickets"],
+                "overs": v["overs"],
+                "runRate": v["runRate"],
+            }
+            for k, v in innings_summary.items()
+        },
+        "dataSource": "LIVE_API",
+        "isSimulated": False,
+    }
+
+
+def normalize_cricapi_scorecard(
+    match_doc: Dict[str, Any],
+    api_data: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Convert `/match_scorecard` response into CricketLive's Scorecard structure."""
+    team_a_name = match_doc["teamA"]["name"]
+    team_b_name = match_doc["teamB"]["name"]
+    total_overs = int(match_doc.get("totalOvers", 20))
+    raw_score_list = api_data.get("score") or []
+    raw_scorecards = api_data.get("scorecard") or []
+
+    innings_out: List[Dict[str, Any]] = []
+    innings_summary: Dict[str, Dict[str, Any]] = {}
+
+    count = max(len(raw_score_list), len(raw_scorecards))
+    for i in range(count):
+        sc_sum = raw_score_list[i] if i < len(raw_score_list) else {}
+        sc_detail = raw_scorecards[i] if i < len(raw_scorecards) else {}
+        inning_label = sc_detail.get("inning") or sc_sum.get("inning") or f"Inning {i + 1}"
+        bat_team = _match_inning_team(inning_label, team_a_name, team_b_name)
+        bowl_team = team_b_name if bat_team == team_a_name else team_a_name
+
+        runs = int(sc_sum.get("r", 0) or 0)
+        wickets = int(sc_sum.get("w", 0) or 0)
+        legal_balls = _overs_str_to_legal_balls(sc_sum.get("o", 0))
+        overs_str = f"{legal_balls // 6}.{legal_balls % 6}"
+
+        batting_lines = []
+        for b in sc_detail.get("batting") or []:
+            b_name = (b.get("batsman") or {}).get("name") or "Batter"
+            r = int(b.get("r", 0) or 0)
+            balls = int(b.get("b", 0) or 0)
+            fours = int(b.get("4s", 0) or 0)
+            sixes = int(b.get("6s", 0) or 0)
+            sr = float(b.get("sr", 0) or calc_strike_rate(r, balls))
+            dismissal = (b.get("dismissal-text") or b.get("dismissal") or "not out").strip()
+            is_out = dismissal.lower() not in ("not out", "batting", "")
+            batting_lines.append({
+                "name": b_name,
+                "runs": r,
+                "balls": balls,
+                "fours": fours,
+                "sixes": sixes,
+                "strikeRate": round(sr, 2),
+                "isOut": is_out,
+                "dismissalText": dismissal or "not out",
+            })
+
+        bowling_lines = []
+        for bw in sc_detail.get("bowling") or []:
+            bw_name = (bw.get("bowler") or {}).get("name") or "Bowler"
+            o_val = bw.get("o", 0)
+            bw_balls = _overs_str_to_legal_balls(o_val)
+            bw_runs = int(bw.get("r", 0) or 0)
+            bw_wkts = int(bw.get("w", 0) or 0)
+            econ = float(bw.get("eco", 0) or calc_run_rate(bw_runs, bw_balls))
+            bowling_lines.append({
+                "name": bw_name,
+                "overs": f"{bw_balls // 6}.{bw_balls % 6}",
+                "legalBalls": bw_balls,
+                "maidens": int(bw.get("m", 0) or 0),
+                "runs": bw_runs,
+                "wickets": bw_wkts,
+                "wides": int(bw.get("wd", 0) or 0),
+                "noBalls": int(bw.get("nb", 0) or 0),
+                "economy": round(econ, 2),
+            })
+
+        ext_raw = sc_detail.get("extras") or {}
+        extras = {
+            "wides": int(ext_raw.get("w", 0) or 0),
+            "noBalls": int(ext_raw.get("nb", 0) or 0),
+            "byes": int(ext_raw.get("b", 0) or 0),
+            "legByes": int(ext_raw.get("lb", 0) or 0),
+            "total": int(ext_raw.get("r", 0) or 0),
+        }
+
+        target = (innings_out[0]["runs"] + 1) if i == 1 and innings_out else None
+        runs_req = max(0, target - runs) if target is not None else None
+        balls_rem = max(0, total_overs * 6 - legal_balls) if target is not None else None
+        rrr = round((runs_req * 6.0) / balls_rem, 2) if (runs_req and balls_rem) else (0.0 if target is not None else None)
+
+        innings_summary[str(i + 1)] = {
+            "battingTeam": bat_team,
+            "runs": runs,
+            "wickets": wickets,
+            "overs": overs_str,
+            "runRate": calc_run_rate(runs, legal_balls),
+        }
+        innings_out.append({
+            "innings": i + 1,
+            "battingTeam": bat_team,
+            "bowlingTeam": bowl_team,
+            "runs": runs,
+            "wickets": wickets,
+            "legalBalls": legal_balls,
+            "overs": overs_str,
+            "runRate": calc_run_rate(runs, legal_balls),
+            "target": target,
+            "runsRequired": runs_req,
+            "ballsRemaining": balls_rem,
+            "requiredRunRate": rrr,
+            "extras": extras,
+            "batting": batting_lines,
+            "bowling": bowling_lines,
+            "fallOfWickets": [],
+            "overSummaries": [],
+            "currentOverNumber": (legal_balls // 6) + 1,
+            "currentOverBalls": [],
+            "recentOverBalls": [],
+            "lastOverCompleted": legal_balls > 0 and legal_balls % 6 == 0,
+            "striker": next((b["name"] for b in batting_lines if not b["isOut"]), None),
+            "nonStriker": None,
+            "currentBowler": bowling_lines[-1]["name"] if bowling_lines else None,
+            "isAllOut": wickets >= 10,
+            "isOversComplete": legal_balls >= total_overs * 6,
+            "isTargetChased": target is not None and runs >= target,
+        })
+
+    if not innings_out:
+        return {}
+
+    active = innings_out[-1]
+    return {
+        "matchId": str(match_doc["_id"]),
+        "title": match_doc.get("title"),
+        "status": "COMPLETED" if api_data.get("matchEnded") else ("LIVE" if api_data.get("matchStarted") else "UPCOMING"),
+        "matchFormat": match_doc.get("matchFormat", "T20"),
+        "totalOvers": total_overs,
+        "venue": match_doc.get("venue"),
+        "isSimulated": False,
+        "dataSource": "LIVE_API",
+        "currentInnings": active["innings"],
+        "battingTeam": active["battingTeam"],
+        "bowlingTeam": active["bowlingTeam"],
+        "striker": active["striker"],
+        "nonStriker": active["nonStriker"],
+        "currentBowler": active["currentBowler"],
+        "target": active["target"],
+        "lastSequenceNumber": int(match_doc.get("lastSequenceNumber", 0)),
+        "result": api_data.get("status") if api_data.get("matchEnded") else match_doc.get("result"),
+        "winner": match_doc.get("winner"),
+        "currentScore": {
+            "runs": active["runs"],
+            "wickets": active["wickets"],
+            "legalBalls": active["legalBalls"],
+            "overs": active["overs"],
+            "runRate": active["runRate"],
+            "requiredRunRate": active["requiredRunRate"],
+            "runsRequired": active["runsRequired"],
+            "ballsRemaining": active["ballsRemaining"],
+            "target": active["target"],
+            "currentOverNumber": active["currentOverNumber"],
+            "lastOverCompleted": active["lastOverCompleted"],
+        },
+        "lastSixDeliveries": [],
+        "innings": innings_out,
+        "inningsSummary": innings_summary,
+    }
+
+
+async def _check_and_reserve_quota(db: AsyncIOMotorDatabase) -> str:
+    settings = get_settings()
+    if not settings.has_cricketdata:
+        raise CricketDataError(
+            "CRICKETDATA_API_KEY is not configured in backend/.env. "
+            "Sign up for a free key at https://cricketdata.org/ and add it to backend/.env."
+        )
+    usage_id = _today_usage_id()
+    doc = await db.api_usage.find_one({"_id": usage_id})
+    used = int(doc.get("hitsUsed", 0)) if doc else 0
+    if used >= settings.cricketdata_daily_budget:
+        raise CricketDataError(
+            f"Daily CricketData.org safety budget reached ({used}/{settings.cricketdata_daily_budget} hits). "
+            "Skipping outbound request to protect your free-tier quota."
+        )
+    return usage_id
+
+
+async def _record_quota_result(
+    db: AsyncIOMotorDatabase,
+    usage_id: str,
+    info: Optional[Dict[str, Any]] = None,
+    error: Optional[str] = None,
+) -> None:
+    now = datetime.now(timezone.utc)
+    update: Dict[str, Any] = {
+        "$inc": {"hitsUsed": 1},
+        "$set": {"lastSyncAt": now, "lastError": error},
+        "$setOnInsert": {"createdAt": now},
+    }
+    if info:
+        if info.get("hitsToday") is not None:
+            update["$set"]["hitsToday"] = int(info["hitsToday"])
+        if info.get("hitsLimit") is not None:
+            update["$set"]["hitsLimit"] = int(info["hitsLimit"])
+    await db.api_usage.update_one({"_id": usage_id}, update, upsert=True)
+
+
+class CricketDataProvider:
+    def __init__(self, http_client: Optional[httpx.AsyncClient] = None) -> None:
+        self._client = http_client
+
+    async def _request(
+        self,
+        db: AsyncIOMotorDatabase,
+        endpoint: str,
+        params: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        settings = get_settings()
+        usage_id = await _check_and_reserve_quota(db)
+        url = f"{settings.cricketdata_base_url.rstrip('/')}/{endpoint.lstrip('/')}"
+        query = {"apikey": settings.cricketdata_api_key.strip(), **(params or {})}
+
+        try:
+            if self._client is not None:
+                resp = await self._client.get(url, params=query)
+            else:
+                async with httpx.AsyncClient(timeout=15.0) as client:
+                    resp = await client.get(url, params=query)
+            resp.raise_for_status()
+            payload = resp.json()
+        except Exception as exc:
+            await _record_quota_result(db, usage_id, error=str(exc))
+            raise CricketDataError(f"CricketData.org request failed: {exc}") from exc
+
+        info = payload.get("info") if isinstance(payload, dict) else None
+        if payload.get("status") != "success":
+            reason = str(payload.get("reason") or payload.get("status") or "Unknown API error")
+            await _record_quota_result(db, usage_id, info=info, error=reason)
+            raise CricketDataError(f"CricketData.org API error: {reason}")
+
+        await _record_quota_result(db, usage_id, info=info, error=None)
+        return payload
+
+    async def fetch_current_matches(self, db: AsyncIOMotorDatabase, offset: int = 0) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+        payload = await self._request(db, "currentMatches", {"offset": offset})
+        return payload.get("data") or [], payload.get("info") or {}
+
+    async def fetch_match_scorecard(self, db: AsyncIOMotorDatabase, external_match_id: str) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        payload = await self._request(db, "match_scorecard", {"id": external_match_id})
+        return payload.get("data") or {}, payload.get("info") or {}
+
+    async def fetch_match_bbb(self, db: AsyncIOMotorDatabase, external_match_id: str) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        payload = await self._request(db, "match_bbb", {"id": external_match_id})
+        return payload.get("data") or {}, payload.get("info") or {}

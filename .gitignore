@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+frontend/dist/
+frontend/.vite/
+backend/.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+
+# Environment & secrets
+.env
+backend/.env
+frontend/.env
+frontend/.env.local
+*.pem
+*.key
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local MongoDB test data
+.mongodb-data/
+*.log

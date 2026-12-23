@@ -1,0 +1,284 @@
+"""
+Quota-safe Live Sync Service for CricketData.org (CricAPI).
+- Supports manual Admin "Sync Now" (recommended for free 100 hits/day tier).
+- Supports optional background polling when CRICKETDATA_SYNC_ENABLED=true.
+- Upserts matches idempotently by `externalMatchId` and broadcasts updates over WebSockets.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
+from uuid import uuid4
+
+from motor.motor_asyncio import AsyncIOMotorDatabase
+from pymongo.errors import DuplicateKeyError
+
+from app.core.config import get_settings
+from app.services.match_service import get_match_or_404, serialize_match_summary
+from app.services.providers.cricketdata import (
+    CricketDataError,
+    CricketDataProvider,
+    _today_usage_id,
+    normalize_cricapi_match,
+    normalize_cricapi_scorecard,
+)
+from app.websocket.manager import ws_manager
+
+logger = logging.getLogger("cricketlive.livesync")
+
+
+async def get_live_feed_status(db: AsyncIOMotorDatabase) -> Dict[str, Any]:
+    settings = get_settings()
+    usage = await db.api_usage.find_one({"_id": _today_usage_id()}) or {}
+    hits_used = int(usage.get("hitsUsed", 0))
+    hits_today = usage.get("hitsToday")
+    hits_limit = usage.get("hitsLimit", 100)
+    live_api_count = await db.matches.count_documents({"dataSource": "LIVE_API"})
+    last_sync = usage.get("lastSyncAt")
+    return {
+        "provider": "CricketData.org (CricAPI)",
+        "dataSourceMode": settings.data_source,
+        "configured": settings.has_cricketdata,
+        "syncEnabled": settings.cricketdata_sync_enabled,
+        "syncIntervalSeconds": settings.cricketdata_sync_interval_seconds,
+        "dailyBudget": settings.cricketdata_daily_budget,
+        "hitsUsed": hits_used,
+        "hitsToday": hits_today,
+        "hitsLimit": hits_limit,
+        "remainingBudget": max(0, settings.cricketdata_daily_budget - hits_used),
+        "lastSyncAt": last_sync.isoformat() if isinstance(last_sync, datetime) else last_sync,
+        "lastError": usage.get("lastError"),
+        "syncedMatchCount": live_api_count,
+    }
+
+
+async def sync_current_matches(
+    db: AsyncIOMotorDatabase,
+    provider: Optional[CricketDataProvider] = None,
+    max_matches: int = 25,
+) -> Dict[str, Any]:
+    """Fetch `/currentMatches` (1 API hit) and upsert normalized matches into MongoDB."""
+    prov = provider or CricketDataProvider()
+    raw_list, info = await prov.fetch_current_matches(db, offset=0)
+    now = datetime.now(timezone.utc)
+
+    upserted = 0
+    updated = 0
+    synced_summaries: List[Dict[str, Any]] = []
+
+    for raw in raw_list[:max_matches]:
+        if not raw.get("id"):
+            continue
+        norm = normalize_cricapi_match(raw)
+        ext_id = norm["externalMatchId"]
+        existing = await db.matches.find_one({"externalMatchId": ext_id})
+
+        if existing:
+            await db.matches.update_one(
+                {"_id": existing["_id"]},
+                {
+                    "$set": {
+                        "title": norm["title"],
+                        "teamA": norm["teamA"],
+                        "teamB": norm["teamB"],
+                        "venue": norm["venue"],
+                        "matchFormat": norm["matchFormat"],
+                        "totalOvers": norm["totalOvers"],
+                        "scheduledAt": norm["scheduledAt"],
+                        "status": norm["status"],
+                        "currentInnings": norm["currentInnings"],
+                        "battingTeam": norm["battingTeam"],
+                        "bowlingTeam": norm["bowlingTeam"],
+                        "target": norm["target"],
+                        "result": norm["result"],
+                        "winner": norm["winner"],
+                        "currentScore": norm["currentScore"],
+                        "inningsSummary": norm["inningsSummary"],
+                        "lastSyncedAt": now,
+                        "updatedAt": now,
+                    }
+                },
+            )
+            doc = await db.matches.find_one({"_id": existing["_id"]})
+            summary = serialize_match_summary(doc)
+            updated += 1
+            if norm["status"] == "LIVE":
+                await ws_manager.broadcast_match_event(
+                    str(existing["_id"]),
+                    {
+                        "type": "match_status",
+                        "matchId": str(existing["_id"]),
+                        "sequenceNumber": summary["lastSequenceNumber"],
+                        "data": summary,
+                    },
+                )
+        else:
+            new_doc = {
+                "_id": f"cricapi-{ext_id}",
+                **norm,
+                "firstInningsBattingTeam": norm["battingTeam"],
+                "striker": None,
+                "nonStriker": None,
+                "currentBowler": None,
+                "lastSequenceNumber": 0,
+                "lastSyncedAt": now,
+                "createdAt": now,
+                "updatedAt": now,
+            }
+            try:
+                await db.matches.insert_one(new_doc)
+                upserted += 1
+                summary = serialize_match_summary(new_doc)
+            except DuplicateKeyError:
+                doc = await db.matches.find_one({"externalMatchId": ext_id})
+                summary = serialize_match_summary(doc)
+        synced_summaries.append(summary)
+
+    return {
+        "fetchedCount": len(raw_list),
+        "created": upserted,
+        "updated": updated,
+        "matches": synced_summaries,
+        "apiInfo": info,
+        "status": await get_live_feed_status(db),
+    }
+
+
+async def sync_match_details(
+    db: AsyncIOMotorDatabase,
+    match_id: str,
+    include_bbb: bool = False,
+    provider: Optional[CricketDataProvider] = None,
+) -> Dict[str, Any]:
+    """
+    Sync a single real match's detailed scorecard (1 hit) and optionally
+    ball-by-ball commentary (+1 hit) from CricketData.org.
+    """
+    doc = await get_match_or_404(db, match_id)
+    ext_id = doc.get("externalMatchId")
+    if not ext_id:
+        raise CricketDataError("This match is a simulated match and has no external CricketData.org ID.")
+
+    prov = provider or CricketDataProvider()
+    sc_raw, _info = await prov.fetch_match_scorecard(db, ext_id)
+    now = datetime.now(timezone.utc)
+    snapshot = normalize_cricapi_scorecard(doc, sc_raw)
+
+    updates: Dict[str, Any] = {
+        "lastSyncedAt": now,
+        "updatedAt": now,
+    }
+    if snapshot:
+        updates["externalScoreSnapshot"] = snapshot
+        updates["currentScore"] = snapshot["currentScore"]
+        updates["inningsSummary"] = snapshot["inningsSummary"]
+        updates["currentInnings"] = snapshot["currentInnings"]
+        updates["battingTeam"] = snapshot["battingTeam"]
+        updates["bowlingTeam"] = snapshot["bowlingTeam"]
+        updates["striker"] = snapshot["striker"]
+        updates["currentBowler"] = snapshot["currentBowler"]
+        updates["target"] = snapshot["target"]
+        updates["status"] = snapshot["status"]
+        if snapshot.get("result"):
+            updates["result"] = snapshot["result"]
+
+    bbb_added = 0
+    if include_bbb:
+        try:
+            bbb_raw, _ = await prov.fetch_match_bbb(db, ext_id)
+            bbb_items = bbb_raw.get("bbb") or []
+            current_seq = int(doc.get("lastSequenceNumber", 0))
+            for item in bbb_items:
+                ext_ball_id = str(item.get("id") or f"{item.get('inning', 1)}-{item.get('over', 0)}-{item.get('ball', 0)}")
+                if await db.balls.find_one({"matchId": match_id, "externalBallId": ext_ball_id}):
+                    continue
+                current_seq += 1
+                inn_num = int(item.get("inning", 1) or 1)
+                ov_float = str(item.get("over", "0.0"))
+                ov_parts = ov_float.split(".")
+                ov_num = int(ov_parts[0] or 0) + 1
+                ball_num = int(ov_parts[1][:1] or 1) if len(ov_parts) > 1 else 1
+                runs = int(item.get("r", 0) or 0)
+                text = str(item.get("comment") or item.get("text") or "").strip()
+                is_wkt = "out" in (item.get("event") or "").lower() or "w" == str(item.get("event") or "").lower()
+                ball_doc = {
+                    "_id": uuid4().hex,
+                    "matchId": match_id,
+                    "externalBallId": ext_ball_id,
+                    "sequenceNumber": current_seq,
+                    "innings": inn_num,
+                    "overNumber": ov_num,
+                    "ballNumber": ball_num,
+                    "displayOver": ov_float,
+                    "batsman": str(item.get("batsman") or "Batter"),
+                    "nonStriker": "",
+                    "bowler": str(item.get("bowler") or "Bowler"),
+                    "runs": runs,
+                    "extras": {"type": "NONE", "runs": 0},
+                    "totalRuns": runs,
+                    "isLegal": True,
+                    "deliveryType": "WICKET" if is_wkt else ("SIX" if runs == 6 else ("FOUR" if runs == 4 else ("RUN" if runs > 0 else "DOT"))),
+                    "wicket": {"isWicket": True, "dismissalType": "CAUGHT", "playerOut": str(item.get("batsman") or "Batter"), "fielder": None} if is_wkt else None,
+                    "timestamp": now,
+                }
+                try:
+                    await db.balls.insert_one(ball_doc)
+                    if text:
+                        await db.commentary.insert_one({
+                            "_id": uuid4().hex,
+                            "matchId": match_id,
+                            "sequenceNumber": current_seq,
+                            "text": text,
+                            "source": "CRICKETDATA",
+                            "overLabel": ov_float,
+                            "deliveryType": ball_doc["deliveryType"],
+                            "totalRuns": runs,
+                            "isWicket": is_wkt,
+                            "generatedAt": now,
+                        })
+                    bbb_added += 1
+                except DuplicateKeyError:
+                    continue
+            updates["lastSequenceNumber"] = current_seq
+        except CricketDataError as exc:
+            logger.warning("Optional BBB sync skipped for %s: %s", match_id, exc)
+
+    await db.matches.update_one({"_id": match_id}, {"$set": updates})
+    updated_doc = await db.matches.find_one({"_id": match_id})
+    summary = serialize_match_summary(updated_doc)
+
+    await ws_manager.broadcast_match_event(
+        match_id,
+        {
+            "type": "match_status",
+            "matchId": match_id,
+            "sequenceNumber": summary["lastSequenceNumber"],
+            "data": summary,
+            "scorecard": snapshot or None,
+        },
+    )
+
+    return {
+        "match": summary,
+        "scorecardSynced": bool(snapshot),
+        "bbbAdded": bbb_added,
+        "status": await get_live_feed_status(db),
+    }
+
+
+async def run_live_sync_loop(db: AsyncIOMotorDatabase) -> None:
+    """Optional background sync loop (only started when CRICKETDATA_SYNC_ENABLED=true)."""
+    settings = get_settings()
+    interval = max(60, int(settings.cricketdata_sync_interval_seconds))
+    logger.info("Starting CricketData.org background sync loop (interval=%ss, budget=%s/day)", interval, settings.cricketdata_daily_budget)
+    while True:
+        try:
+            await sync_current_matches(db)
+        except CricketDataError as exc:
+            logger.warning("Background sync paused: %s", exc)
+        except Exception as exc:
+            logger.exception("Unexpected error in live sync loop: %s", exc)
+        await asyncio.sleep(interval)
