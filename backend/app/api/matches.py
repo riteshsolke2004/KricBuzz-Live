@@ -11,6 +11,7 @@ from app.core.exceptions import BadRequestError
 from app.database.mongodb import get_database
 from app.schemas import MatchCreateRequest, MatchUpdateRequest
 from app.services.cricket_engine import DEFAULT_OVERS_BY_FORMAT
+from app.services.live_sync_service import mark_live_feed_viewed
 from app.services.match_service import (
     build_and_sync_scorecard,
     get_match_balls,
@@ -49,6 +50,7 @@ async def list_matches(
 
 @router.get("/live")
 async def list_live_matches(db: AsyncIOMotorDatabase = Depends(get_database)):
+    mark_live_feed_viewed()
     docs = await db.matches.find({"status": {"$in": ["LIVE", "PAUSED"]}}).sort("updatedAt", DESCENDING).to_list(length=100)
     return [serialize_match_summary(d) for d in docs]
 
@@ -208,7 +210,19 @@ async def get_balls(
 ):
     await get_match_or_404(db, match_id)
     balls = await get_match_balls(db, match_id, since_seq=since, innings=innings)
-    return [serialize_ball(b) for b in balls]
+    return {"balls": [serialize_ball(b) for b in balls]}
+
+
+@router.get("/{match_id}/innings-summary")
+async def get_innings_summary(
+    match_id: str,
+    db: AsyncIOMotorDatabase = Depends(get_database),
+):
+    doc = await get_match_or_404(db, match_id)
+    return {
+        "matchId": match_id,
+        "summaries": doc.get("inningsHighlights") or {},
+    }
 
 
 @router.get("/{match_id}/commentary")

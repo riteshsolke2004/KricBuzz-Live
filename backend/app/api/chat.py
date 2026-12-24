@@ -7,7 +7,7 @@ from pymongo import DESCENDING
 
 from app.api.deps import get_current_user
 from app.core.config import get_settings
-from app.core.exceptions import RateLimitError, UnprocessableError
+from app.core.exceptions import BadRequestError, RateLimitError, UnprocessableError
 from app.database.mongodb import get_database
 from app.schemas import ChatCreateRequest
 from app.services.ai_service import moderate_chat_message
@@ -57,8 +57,13 @@ async def send_chat_message(
             f"{_settings.chat_rate_limit_window_seconds}s). Try again in {retry_after}s."
         )
 
+    try:
+        message_text = payload.resolved_text()
+    except ValueError as exc:
+        raise BadRequestError(str(exc))
+
     # 2. Moderation (local safety policy + AI moderation when configured)
-    mod_result = await moderate_chat_message(payload.message)
+    mod_result = await moderate_chat_message(message_text)
     if not mod_result["approved"]:
         raise UnprocessableError(f"Message rejected: {mod_result['reason']}")
 
@@ -68,7 +73,7 @@ async def send_chat_message(
         "matchId": match_id,
         "userId": current_user["_id"],
         "username": current_user["username"],
-        "message": payload.message,
+        "message": message_text,
         "moderationStatus": "APPROVED",
         "moderationProvider": mod_result["provider"],
         "createdAt": datetime.now(timezone.utc),

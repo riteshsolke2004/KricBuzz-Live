@@ -173,16 +173,19 @@ Tests cover:
 
 ---
 
-## Key API Endpoints
+## Key API Endpoints (including Evaluation Contract)
 
-- `POST /api/auth/register` | `POST /api/auth/login` | `GET /api/auth/me`
-- `GET /api/matches` | `/live` | `/upcoming` | `/completed` | `/{matchId}`
+- `GET /api/health` → `{ "status": "ok" }`
+- `POST /api/auth/signup` (`{email, password, name}` → `{token, user}`) | `POST /api/auth/register` | `POST /api/auth/login` (`{token, user}`) | `GET /api/auth/me`
+- `GET /api/matches` | `/live` | `/upcoming` | `/completed` | `/{matchId}` (always-live looping demo match: `demo`)
 - `POST /api/matches` (admin) | `PUT /api/matches/{matchId}` (admin) | `DELETE /api/matches/{matchId}` (admin)
-- `GET /api/matches/{matchId}/scorecard` | `/balls` | `/commentary`
-- `POST /api/admin/matches/{matchId}/start` | `/pause` | `/players` | `/simulate` | `/end-innings` | `/complete`
-- `POST /api/predictions` | `GET /api/predictions/me` | `GET /api/matches/{matchId}/predictions`
-- `GET /api/leaderboard` (`?matchId=...` optional)
-- `GET /api/matches/{matchId}/chat` | `POST /api/matches/{matchId}/chat`
-- `GET /api/ai/status` | `POST /api/ai/ask` | `POST /api/ai/moderate`
-- `WS /ws?matchId={matchId}&since={lastSequenceNumber}`
+- `GET /api/matches/{matchId}/scorecard` | `/balls?since=<seq>` (`{"balls": [...]}`) | `/commentary` | `/innings-summary`
+- `POST /api/matches/{matchId}/simulate` (admin only) | `POST /api/admin/matches/{matchId}/start` | `/pause` | `/players` | `/simulate` | `/end-innings` | `/complete`
+- `POST /api/matches/{matchId}/predictions` (`{innings, over, bucket}`) | `POST /api/predictions` | `GET /api/predictions/me` | `GET /api/matches/{matchId}/predictions`
+- `GET /api/matches/{matchId}/leaderboard` | `GET /api/leaderboard` (`?matchId=...` optional)
+- `GET /api/matches/{matchId}/chat` | `POST /api/matches/{matchId}/chat` (`{text}` or `{message}`; 5/10s → HTTP 429; abuse → HTTP 422)
+- `POST /api/matches/{matchId}/ask` (`{question}` → `{answer}`) | `GET /api/ai/status` | `POST /api/ai/ask` | `POST /api/ai/moderate`
+- `WS /ws?matchId={matchId}&since={lastSequenceNumber}` (every ball JSON includes `"type": "ball"` and integer `"seq"`)
+- `WS /ws/news` (real-time cricket-only news push feed)
+- Architecture & walkthrough guide: [`ARCHITECTURE.md`](./ARCHITECTURE.md)
 - Interactive OpenAPI / Swagger Docs: **http://127.0.0.1:8000/docs**

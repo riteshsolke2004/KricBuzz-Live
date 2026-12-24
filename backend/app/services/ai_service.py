@@ -368,6 +368,20 @@ def _answer_from_data_deterministic(question: str, ctx: Dict[str, Any]) -> str:
     if "venue" in q or "where" in q:
         return f"{ctx['match']} is being played at {ctx.get('venue')} ({ctx.get('format')})."
 
+    # Explicit refusal for out-of-scope / unanswerable questions not backed by match DB
+    out_of_scope_markers = (
+        "weather", "temperature", "rain", "humidity", "salary", "net worth",
+        "age", "birthday", "wife", "girlfriend", "career", "world cup",
+        "next match", "who will win", "predict", "betting", "odds",
+        "stock", "president", "prime minister", "ranking", "icc ranking",
+    )
+    if any(marker in q for marker in out_of_scope_markers):
+        return (
+            "I can't answer that because the stored match data for this game does not include "
+            "that information. Please ask about the score, striker, bowler, run rate, target, "
+            "wickets, top scorer, top bowler, venue, or recent overs."
+        )
+
     # Generic summary grounded in available data
     if cs.get("legalBalls", 0) == 0 and not ctx.get("recentDeliveries"):
         return f"{ctx['match']} ({ctx['format']}) at {ctx['venue']} is {ctx['status']}. No deliveries have been recorded yet."
@@ -388,9 +402,12 @@ async def ask_match_assistant(
     ctx = _build_match_context(scorecard, recent_balls)
     system_prompt = (
         "You are CricketLive's AI Cricket Assistant. Answer the user's question concisely using "
-        "ONLY the JSON match data provided below. Do NOT invent any statistics or outside real-world facts. "
-        "If the requested information is not present in the data, explicitly say it is unavailable. "
-        "Note when helpful that match data is simulated.\n\n"
+        "ONLY the JSON match data provided below. Strict rules: "
+        "1. NEVER invent, estimate, or extrapolate any statistics, player career records, or outside facts. "
+        "2. If the requested information is not explicitly present in the JSON below (e.g., weather, "
+        "career stats, player ages, predictions of who will win, future schedules, or off-field facts), "
+        "politely refuse and say: 'That information is not available in the stored match data.' "
+        "3. Note briefly when helpful that simulated match data is being shown.\n\n"
         f"MATCH DATA:\n{json.dumps(ctx)}"
     )
     llm_text, provider = await _call_llm(system_prompt, question, max_tokens=260)
@@ -486,4 +503,107 @@ async def moderate_chat_message(message: str) -> Dict[str, Any]:
         "approved": True,
         "reason": "Approved by safety policy.",
         "provider": "LOCAL_POLICY",
+    }
+
+
+# --- 4. G2: AI Innings Summary (3 grounded highlights) ---
+
+def _template_innings_summary(innings_data: Dict[str, Any]) -> List[str]:
+    team = innings_data.get("battingTeam", "Batting team")
+    runs = int(innings_data.get("runs", 0))
+    wkts = int(innings_data.get("wickets", 0))
+    overs = innings_data.get("overs", "0.0")
+    rr = innings_data.get("runRate", 0.0)
+    highlights = [f"{team} posted {runs}/{wkts} in {overs} overs at a run rate of {rr}."]
+
+    batters = innings_data.get("batting") or []
+    if batters:
+        top_bat = sorted(batters, key=lambda b: (b.get("runs", 0), -b.get("balls", 0)), reverse=True)[0]
+        highlights.append(
+            f"Top scorer: {top_bat['name']} with {top_bat['runs']} off {top_bat['balls']} balls "
+            f"({top_bat['fours']} fours, {top_bat['sixes']} sixes)."
+        )
+    else:
+        highlights.append("No individual batting milestones were recorded in this innings.")
+
+    bowlers = innings_data.get("bowling") or []
+    if bowlers:
+        top_bowl = sorted(bowlers, key=lambda b: (b.get("wickets", 0), -b.get("runs", 0)), reverse=True)[0]
+        highlights.append(
+            f"Standout bowler: {top_bowl['name']} finished with {top_bowl['wickets']}/{top_bowl['runs']} "
+            f"in {top_bowl['overs']} overs (Econ {top_bowl['economy']})."
+        )
+    else:
+        over_sums = innings_data.get("overSummaries") or []
+        if over_sums:
+            big_ov = max(over_sums, key=lambda o: o.get("runs", 0))
+            highlights.append(
+                f"Biggest over: Over {big_ov['overNumber']} yielded {big_ov['runs']} run(s)."
+            )
+        else:
+            highlights.append("Bowling figures will update as deliveries are logged.")
+
+    return highlights[:3]
+
+
+async def generate_innings_summary(
+    match_title: str,
+    innings_data: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Generate 3 concise, grounded highlights for a completed innings."""
+    fallback = _template_innings_summary(innings_data)
+    if not _pick_provider():
+        return {
+            "innings": int(innings_data.get("innings", 1)),
+            "battingTeam": innings_data.get("battingTeam"),
+            "highlights": fallback,
+            "provider": "TEMPLATE",
+        }
+
+    compact_facts = {
+        "match": match_title,
+        "innings": innings_data.get("innings"),
+        "battingTeam": innings_data.get("battingTeam"),
+        "bowlingTeam": innings_data.get("bowlingTeam"),
+        "total": f"{innings_data.get('runs', 0)}/{innings_data.get('wickets', 0)}",
+        "overs": innings_data.get("overs", "0.0"),
+        "runRate": innings_data.get("runRate", 0.0),
+        "topBatters": sorted(
+            innings_data.get("batting") or [],
+            key=lambda b: (b.get("runs", 0), -b.get("balls", 0)),
+            reverse=True,
+        )[:3],
+        "topBowlers": sorted(
+            innings_data.get("bowling") or [],
+            key=lambda b: (b.get("wickets", 0), -b.get("runs", 0)),
+            reverse=True,
+        )[:3],
+        "fallOfWicketsCount": len(innings_data.get("fallOfWickets") or []),
+    }
+    system_prompt = (
+        "Write EXACTLY 3 crisp cricket innings highlights (max 20 words each) strictly from the JSON "
+        "facts provided. Do NOT invent any numbers, names, or events. "
+        'Return ONLY JSON: {"highlights": ["...", "...", "..."]}.'
+    )
+    llm_text, used_provider = await _call_llm(system_prompt, json.dumps(compact_facts), max_tokens=200)
+    if llm_text and used_provider:
+        try:
+            cleaned = re.sub(r"^```(?:json)?|```$", "", llm_text.strip(), flags=re.MULTILINE).strip()
+            parsed = json.loads(cleaned)
+            items = [str(x).strip() for x in (parsed.get("highlights") or []) if str(x).strip()]
+            if len(items) >= 3:
+                return {
+                    "innings": int(innings_data.get("innings", 1)),
+                    "battingTeam": innings_data.get("battingTeam"),
+                    "highlights": items[:3],
+                    "provider": used_provider,
+                }
+        except Exception as exc:
+            logger.warning("Failed to parse innings summary JSON: %s", exc)
+
+    return {
+        "innings": int(innings_data.get("innings", 1)),
+        "battingTeam": innings_data.get("battingTeam"),
+        "highlights": fallback,
+        "provider": "TEMPLATE",
     }

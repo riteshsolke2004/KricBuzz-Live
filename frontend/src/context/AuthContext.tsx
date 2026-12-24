@@ -54,8 +54,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const login = useCallback(async (email: string, password: string): Promise<User> => {
     const { data } = await api.post<AuthResponse>('/api/auth/login', { email, password });
-    localStorage.setItem(TOKEN_STORAGE_KEY, data.accessToken);
-    setToken(data.accessToken);
+    const jwt = data.token || data.accessToken;
+    localStorage.setItem(TOKEN_STORAGE_KEY, jwt);
+    setToken(jwt);
     setUser(data.user);
     return data.user;
   }, []);
@@ -69,8 +70,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       confirmPassword: string;
     }): Promise<User> => {
       const { data } = await api.post<AuthResponse>('/api/auth/register', payload);
-      localStorage.setItem(TOKEN_STORAGE_KEY, data.accessToken);
-      setToken(data.accessToken);
+      const jwt = data.token || data.accessToken;
+      localStorage.setItem(TOKEN_STORAGE_KEY, jwt);
+      setToken(jwt);
       setUser(data.user);
       return data.user;
     },
@@ -90,7 +92,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         token,
         loading,
         isAuthenticated: Boolean(user && token),
-        isAdmin: user?.role === 'ADMIN',
+        isAdmin: user?.role?.toUpperCase() === 'ADMIN',
         login,
         register,
         logout,

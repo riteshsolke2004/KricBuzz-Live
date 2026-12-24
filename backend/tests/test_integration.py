@@ -36,10 +36,13 @@ def client():
     from app.core.config import get_settings
     s = get_settings()
     orig_uri, orig_db = s.mongodb_uri, s.mongodb_db
+    orig_demo, orig_sync = s.demo_simulator_enabled, s.cricketdata_sync_enabled
     s.mongodb_uri = MONGODB_URI
     s.mongodb_db = TEST_DB_NAME
     s.gemini_api_key = ""
     s.groq_api_key = ""
+    s.demo_simulator_enabled = False
+    s.cricketdata_sync_enabled = False
 
     with TestClient(app) as c:
         # Insert an admin directly into the test DB
@@ -68,6 +71,7 @@ def client():
         c.portal.call(_cleanup)
 
     s.mongodb_uri, s.mongodb_db = orig_uri, orig_db
+    s.demo_simulator_enabled, s.cricketdata_sync_enabled = orig_demo, orig_sync
 
 
 def _login(client: TestClient, email: str, password: str) -> str:
@@ -90,7 +94,7 @@ def test_auth_flow_and_admin_protection(client: TestClient):
     )
     assert reg.status_code == 201, reg.text
     user_token = reg.json()["accessToken"]
-    assert reg.json()["user"]["role"] == "USER"
+    assert reg.json()["user"]["role"].lower() in ("fan", "user")
 
     # 2. Duplicate email rejected
     dup = client.post(

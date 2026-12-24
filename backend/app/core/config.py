@@ -53,8 +53,12 @@ class Settings(BaseSettings):
     cricketdata_sync_interval_seconds: int = 600
     cricketdata_daily_budget: int = 90
 
-    # Optional Redis
+    # Optional Redis (for multi-instance WebSocket Pub/Sub scaling)
     redis_url: str = ""
+
+    # Always-live looping Demo Match Simulator (`id = "demo"`)
+    demo_simulator_enabled: bool = True
+    demo_ball_interval_seconds: float = 2.5
 
     # Seed Admin defaults
     seed_admin_email: str = "admin@cricketlive.com"

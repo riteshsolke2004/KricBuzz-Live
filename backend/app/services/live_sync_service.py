@@ -30,6 +30,24 @@ from app.websocket.manager import ws_manager
 
 logger = logging.getLogger("cricketlive.livesync")
 
+# Track when a user last viewed the Live Matches list / ticker (even without an open WS)
+_last_viewer_activity: Optional[datetime] = None
+_wake_event: Optional[asyncio.Event] = None
+
+
+def mark_live_feed_viewed() -> None:
+    """Called when clients fetch live matches or open a WS so background sync wakes up immediately."""
+    global _last_viewer_activity
+    _last_viewer_activity = datetime.now(timezone.utc)
+    if _wake_event is not None:
+        _wake_event.set()
+
+
+def _has_recent_viewer(window_seconds: int = 180) -> bool:
+    if _last_viewer_activity is None:
+        return False
+    return (datetime.now(timezone.utc) - _last_viewer_activity).total_seconds() <= window_seconds
+
 
 async def get_live_feed_status(db: AsyncIOMotorDatabase) -> Dict[str, Any]:
     settings = get_settings()
@@ -92,10 +110,27 @@ async def sync_current_matches(
         dt_str = str(raw.get("dateTimeGMT") or "")
         return (is_softball, st_rank, dt_str if st_rank == 1 else "")
 
+    # Always include every match currently marked LIVE in MongoDB so matches that
+    # just finished (live -> result) are NEVER dropped past the 60-match slice!
+    active_live_docs = await db.matches.find(
+        {"dataSource": "LIVE_API", "status": "LIVE"},
+        {"externalMatchId": 1},
+    ).to_list(length=500)
+    active_live_ext_ids = {str(d["externalMatchId"]) for d in active_live_docs if d.get("externalMatchId")}
+
     sorted_raw = sorted([r for r in raw_list if r.get("id")], key=_priority)
     # Prefer non-softball matches so DB stays clean and relevant like Cricbuzz
     non_softball = [r for r in sorted_raw if "softball" not in (r.get("series") or r.get("name") or "").lower()]
-    selected_raw = (non_softball if non_softball else sorted_raw)[:max_matches]
+    base_list = non_softball if non_softball else sorted_raw
+    selected_raw = list(base_list[:max_matches])
+    selected_ids = {str(r["id"]) for r in selected_raw}
+
+    # Append any currently-LIVE DB match that fell outside the top slice (e.g. just became `result`)
+    for r in raw_list:
+        rid = str(r.get("id") or "")
+        if rid and rid in active_live_ext_ids and rid not in selected_ids:
+            selected_raw.append(r)
+            selected_ids.add(rid)
 
     upserted = 0
     updated = 0
@@ -133,6 +168,7 @@ async def sync_current_matches(
                         "tossWinner": norm.get("tossWinner") or existing.get("tossWinner"),
                         "tossDecision": norm.get("tossDecision") or existing.get("tossDecision"),
                         "target": norm["target"],
+                        "statusText": norm.get("statusText"),
                         "result": norm["result"],
                         "winner": norm["winner"] or existing.get("winner"),
                         "currentScore": norm["currentScore"],
@@ -145,7 +181,7 @@ async def sync_current_matches(
             doc = await db.matches.find_one({"_id": existing["_id"]})
             summary = serialize_match_summary(doc)
             updated += 1
-            if norm["status"] == "LIVE":
+            if norm["status"] == "LIVE" or existing.get("status") == "LIVE":
                 await ws_manager.broadcast_match_event(
                     str(existing["_id"]),
                     {
@@ -176,6 +212,23 @@ async def sync_current_matches(
                 doc = await db.matches.find_one({"externalMatchId": ext_id})
                 summary = serialize_match_summary(doc)
         synced_summaries.append(summary)
+
+    # If a previously LIVE DB match disappeared from /cricScore completely, mark it COMPLETED
+    # only if we got a full healthy response and it's older than 6 hours.
+    seen_ext_ids = {str(r.get("id")) for r in raw_list if r.get("id")}
+    stale_cutoff = now.timestamp() - (6 * 3600)
+    for d in active_live_docs:
+        ext = str(d.get("externalMatchId") or "")
+        if ext and ext not in seen_ext_ids:
+            full_doc = await db.matches.find_one({"_id": d["_id"]}, {"scheduledAt": 1, "lastSyncedAt": 1})
+            ref_dt = (full_doc or {}).get("lastSyncedAt") or (full_doc or {}).get("scheduledAt")
+            if isinstance(ref_dt, datetime):
+                ref_utc = ref_dt if ref_dt.tzinfo else ref_dt.replace(tzinfo=timezone.utc)
+                if ref_utc.timestamp() < stale_cutoff:
+                    await db.matches.update_one(
+                        {"_id": d["_id"]},
+                        {"$set": {"status": "COMPLETED", "result": "Match concluded (archived from live feed)", "updatedAt": now}},
+                    )
 
     return {
         "fetchedCount": len(selected_raw),
@@ -519,25 +572,44 @@ async def run_live_sync_loop(db: AsyncIOMotorDatabase) -> None:
       so your 100 hits/day free-tier quota is protected.
     - Note: Upgrade to Plan S (2,000 hits/day) and lower `CRICKETDATA_SYNC_INTERVAL_SECONDS=60` for faster polling.
     """
+    global _wake_event
+    _wake_event = asyncio.Event()
     settings = get_settings()
     idle_interval = max(120, int(settings.cricketdata_sync_interval_seconds))
     active_interval = min(120, idle_interval)
+    last_attempt_ts = 0.0
     logger.info(
         "Starting adaptive CricketData.org /cricScore loop (active=%ss, idle=%ss, budget=%s/day)",
         active_interval,
         idle_interval,
         settings.cricketdata_daily_budget,
     )
+    loop = asyncio.get_running_loop()
     while True:
         try:
             await sync_current_matches(db)
+            last_attempt_ts = loop.time()
         except CricketDataError as exc:
+            last_attempt_ts = loop.time()
             logger.warning("Background sync paused: %s", exc)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
+            last_attempt_ts = loop.time()
             logger.exception("Unexpected error in live sync loop: %s", exc)
 
         viewers = await ws_manager.active_connections_count()
-        sleep_for = active_interval if viewers > 0 else idle_interval
-        await asyncio.sleep(sleep_for)
+        actively_browsing = viewers > 0 or _has_recent_viewer(window_seconds=180)
+        sleep_for = active_interval if actively_browsing else idle_interval
+
+        # Interruptible sleep: if a viewer opens /live or a WS after we went into
+        # a 20-minute idle sleep, wake up as soon as active_interval has elapsed!
+        _wake_event.clear()
+        try:
+            await asyncio.wait_for(_wake_event.wait(), timeout=sleep_for)
+            elapsed = loop.time() - last_attempt_ts
+            remaining = max(0.0, active_interval - elapsed)
+            if remaining > 0:
+                await asyncio.sleep(remaining)
+        except asyncio.TimeoutError:
+            pass

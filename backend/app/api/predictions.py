@@ -10,7 +10,7 @@ from pymongo.errors import DuplicateKeyError
 from app.api.deps import get_current_user
 from app.core.exceptions import BadRequestError, ConflictError
 from app.database.mongodb import get_database
-from app.schemas import PredictionCreateRequest
+from app.schemas import MatchPredictionRequest, PredictionCreateRequest
 from app.services.match_service import (
     get_match_or_404,
     serialize_prediction,
@@ -19,44 +19,50 @@ from app.services.match_service import (
 router = APIRouter(tags=["Predictions & Leaderboard"])
 
 
-@router.post("/api/predictions", status_code=status.HTTP_201_CREATED)
-async def submit_prediction(
-    payload: PredictionCreateRequest,
-    current_user: dict = Depends(get_current_user),
-    db: AsyncIOMotorDatabase = Depends(get_database),
-):
-    match_doc = await get_match_or_404(db, payload.matchId)
+async def _submit_prediction_core(
+    db: AsyncIOMotorDatabase,
+    current_user: dict,
+    match_id: str,
+    innings: int,
+    over_number: int,
+    predicted_bucket: str,
+) -> dict:
+    match_doc = await get_match_or_404(db, match_id)
     if match_doc["status"] == "COMPLETED":
         raise BadRequestError("Predictions are closed for completed matches")
 
     total_overs = int(match_doc.get("totalOvers", 20))
-    if payload.overNumber > total_overs:
+    if over_number > total_overs:
         raise BadRequestError(f"Over number cannot exceed match length ({total_overs} overs)")
 
-    # Check if over has already started (any ball recorded for that innings + overNumber)
-    existing_over_ball = await db.balls.find_one({
-        "matchId": payload.matchId,
-        "innings": payload.innings,
-        "overNumber": payload.overNumber,
-    })
+    cycle = match_doc.get("demoCycle")
+    # Check if over has already started (any ball recorded for that innings + overNumber in active cycle)
+    over_query: dict = {
+        "matchId": match_id,
+        "innings": innings,
+        "overNumber": over_number,
+    }
+    if cycle is not None:
+        over_query["cycle"] = cycle
+    existing_over_ball = await db.balls.find_one(over_query)
     if existing_over_ball is not None:
         raise ConflictError(
-            f"Over {payload.overNumber} has already started. Predictions for this over are locked."
+            f"Over {over_number} has already started. Predictions for this over are locked."
         )
 
     # Also block predicting past innings
-    if int(match_doc.get("currentInnings", 1)) > payload.innings:
-        raise ConflictError(f"Innings {payload.innings} has already ended.")
+    if int(match_doc.get("currentInnings", 1)) > innings:
+        raise ConflictError(f"Innings {innings} has already ended.")
 
     now = datetime.now(timezone.utc)
     pred_doc = {
         "_id": uuid4().hex,
         "userId": current_user["_id"],
         "username": current_user["username"],
-        "matchId": payload.matchId,
-        "innings": payload.innings,
-        "overNumber": payload.overNumber,
-        "predictedBucket": payload.predictedBucket,
+        "matchId": match_id,
+        "innings": innings,
+        "overNumber": over_number,
+        "predictedBucket": predicted_bucket,
         "actualRuns": None,
         "actualBucket": None,
         "pointsAwarded": None,
@@ -64,15 +70,50 @@ async def submit_prediction(
         "scoredAt": None,
         "createdAt": now,
     }
+    if cycle is not None:
+        pred_doc["cycle"] = cycle
 
     try:
         await db.predictions.insert_one(pred_doc)
     except DuplicateKeyError:
         raise ConflictError(
-            f"You have already submitted a prediction for Innings {payload.innings}, Over {payload.overNumber}."
+            f"You have already submitted a prediction for Innings {innings}, Over {over_number}."
         )
 
     return serialize_prediction(pred_doc)
+
+
+@router.post("/api/predictions", status_code=status.HTTP_201_CREATED)
+async def submit_prediction(
+    payload: PredictionCreateRequest,
+    current_user: dict = Depends(get_current_user),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+):
+    return await _submit_prediction_core(
+        db=db,
+        current_user=current_user,
+        match_id=payload.matchId,
+        innings=payload.innings,
+        over_number=payload.overNumber,
+        predicted_bucket=payload.predictedBucket,
+    )
+
+
+@router.post("/api/matches/{match_id}/predictions", status_code=status.HTTP_201_CREATED)
+async def submit_match_prediction(
+    match_id: str,
+    payload: MatchPredictionRequest,
+    current_user: dict = Depends(get_current_user),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+):
+    return await _submit_prediction_core(
+        db=db,
+        current_user=current_user,
+        match_id=match_id,
+        innings=payload.innings,
+        over_number=payload.over,
+        predicted_bucket=payload.bucket,
+    )
 
 
 @router.get("/api/predictions/me")
@@ -101,6 +142,15 @@ async def get_match_predictions(
         .to_list(length=200)
     )
     return [serialize_prediction(d) for d in docs]
+
+
+@router.get("/api/matches/{match_id}/leaderboard")
+async def get_match_leaderboard(
+    match_id: str,
+    limit: int = Query(default=50, ge=1, le=200),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+):
+    return await get_leaderboard(match_id=match_id, limit=limit, db=db)
 
 
 @router.get("/api/leaderboard")

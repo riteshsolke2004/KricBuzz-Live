@@ -17,7 +17,7 @@ from app.schemas import (
     SimulateBallRequest,
     StartMatchRequest,
 )
-from app.services.ai_service import generate_ball_commentary
+from app.services.ai_service import generate_ball_commentary, generate_innings_summary
 from app.services.cricket_engine import (
     compute_next_ball_position,
     normalize_delivery,
@@ -37,6 +37,7 @@ from app.websocket.manager import ws_manager
 
 logger = logging.getLogger("cricketlive.simulator")
 router = APIRouter(prefix="/api/admin/matches", tags=["Admin Simulator"])
+contract_router = APIRouter(prefix="/api/matches", tags=["Admin Simulator"])
 
 
 def _default_player_list(team_doc: dict, prefix: str) -> list[str]:
@@ -83,12 +84,41 @@ async def _async_generate_and_broadcast_commentary(
             {
                 "type": "commentary",
                 "matchId": match_id,
+                "seq": comm_doc["sequenceNumber"],
                 "sequenceNumber": comm_doc["sequenceNumber"],
                 "data": serialize_commentary(comm_doc),
             },
         )
     except Exception as exc:
         logger.warning("Async commentary generation failed for %s#%s: %s", match_id, ball_doc.get("sequenceNumber"), exc)
+
+
+async def async_generate_and_broadcast_innings_summary(
+    db: AsyncIOMotorDatabase,
+    match_id: str,
+    match_title: str,
+    innings_data: dict,
+) -> None:
+    """G2: Generate 3 grounded AI highlights asynchronously when an innings finishes."""
+    try:
+        summary = await generate_innings_summary(match_title=match_title, innings_data=innings_data)
+        summary["generatedAt"] = datetime.now(timezone.utc).isoformat()
+        inn_key = str(summary["innings"])
+        await db.matches.update_one(
+            {"_id": match_id},
+            {"$set": {f"inningsHighlights.{inn_key}": summary}},
+        )
+        await ws_manager.broadcast_match_event(
+            match_id,
+            {
+                "type": "innings_summary",
+                "matchId": match_id,
+                "innings": summary["innings"],
+                "data": summary,
+            },
+        )
+    except Exception as exc:
+        logger.warning("Async innings summary generation failed for %s inn %s: %s", match_id, innings_data.get("innings"), exc)
 
 
 @router.post("/{match_id}/start")
@@ -278,10 +308,19 @@ async def end_innings(
         {
             "type": "match_status",
             "matchId": match_id,
+            "seq": new_scorecard["lastSequenceNumber"],
             "sequenceNumber": new_scorecard["lastSequenceNumber"],
             "data": summary,
             "scorecard": new_scorecard,
         },
+    )
+    asyncio.create_task(
+        async_generate_and_broadcast_innings_summary(
+            db=db,
+            match_id=match_id,
+            match_title=scorecard["title"],
+            innings_data=inn1,
+        )
     )
     return {"match": summary, "scorecard": new_scorecard}
 
@@ -353,13 +392,15 @@ async def complete_match(
     return {"match": summary, "scorecard": final_scorecard}
 
 
-@router.post("/{match_id}/simulate")
-async def simulate_delivery(
+async def execute_delivery(
+    db: AsyncIOMotorDatabase,
     match_id: str,
     payload: SimulateBallRequest,
-    _admin: dict = Depends(require_admin),
-    db: AsyncIOMotorDatabase = Depends(get_database),
-):
+    *,
+    cycle: int | None = None,
+    generate_summary_on_end: bool = True,
+) -> dict:
+    """Shared atomic delivery pipeline used by admin REST simulator and the always-live demo match."""
     doc = await get_match_or_404(db, match_id)
     if doc["status"] != "LIVE":
         raise BadRequestError(f"Match must be LIVE to simulate deliveries (current status: {doc['status']})")
@@ -380,12 +421,12 @@ async def simulate_delivery(
                 "predictionsScored": None,
             }
 
+    effective_cycle = cycle if cycle is not None else doc.get("demoCycle")
     current_innings = int(doc.get("currentInnings", 1))
-    all_balls = await get_match_balls(db, match_id)
+    all_balls = await get_match_balls(db, match_id, cycle=effective_cycle)
     innings_balls = [b for b in all_balls if int(b.get("innings", 1)) == current_innings]
 
     batting_team = doc.get("battingTeam") or doc["teamA"]["name"]
-    bowling_team = doc.get("bowlingTeam") or doc["teamB"]["name"]
     bat_doc = doc["teamA"] if doc["teamA"]["name"] == batting_team else doc["teamB"]
     bowl_doc = doc["teamB"] if doc["teamA"]["name"] == batting_team else doc["teamA"]
     bat_players = _default_player_list(bat_doc, "BAT")
@@ -413,7 +454,7 @@ async def simulate_delivery(
 
     over_number, ball_num_display, display_over = compute_next_ball_position(innings_balls)
 
-    # Atomically allocate strictly increasing sequenceNumber per match
+    # Atomically allocate strictly increasing sequenceNumber per match (never resets!)
     seq_doc = await db.matches.find_one_and_update(
         {"_id": match_id},
         {"$inc": {"lastSequenceNumber": 1}, "$set": {"updatedAt": datetime.now(timezone.utc)}},
@@ -450,6 +491,8 @@ async def simulate_delivery(
         "newBatter": new_batter,
         "timestamp": datetime.now(timezone.utc),
     }
+    if effective_cycle is not None:
+        ball_doc["cycle"] = effective_cycle
     if payload.idempotencyKey:
         ball_doc["idempotencyKey"] = payload.idempotencyKey
 
@@ -464,6 +507,7 @@ async def simulate_delivery(
     # Reconstruct full scorecard including the newly persisted delivery
     all_balls.append(ball_doc)
     scorecard = reconstruct_match_scorecard(seq_doc, all_balls)
+    scorecard["inningsHighlights"] = seq_doc.get("inningsHighlights") or {}
     active_inn = scorecard["innings"][-1]
     over_completed = bool(active_inn["lastOverCompleted"]) and normalized["isLegal"]
 
@@ -485,9 +529,11 @@ async def simulate_delivery(
     scorecard["nonStriker"] = active_inn["nonStriker"]
     scorecard["currentBowler"] = active_inn["currentBowler"]
 
+    innings_ended = bool(active_inn["isAllOut"] or active_inn["isOversComplete"] or active_inn["isTargetChased"])
+
     # If over finished (or innings ended via all out / target chased), evaluate predictions atomically
     predictions_scored = None
-    if over_completed or active_inn["isAllOut"] or active_inn["isTargetChased"]:
+    if over_completed or innings_ended:
         predictions_scored = await evaluate_over_predictions(
             db, match_id, current_innings, over_number
         )
@@ -500,6 +546,7 @@ async def simulate_delivery(
         {
             "type": "ball",
             "matchId": match_id,
+            "seq": seq_num,
             "sequenceNumber": seq_num,
             "data": {
                 "ball": serialized_ball,
@@ -534,10 +581,43 @@ async def simulate_delivery(
         )
     )
 
+    # Fire-and-forget G2 AI innings summary (3 highlights) when an innings finishes
+    if generate_summary_on_end and innings_ended:
+        asyncio.create_task(
+            async_generate_and_broadcast_innings_summary(
+                db=db,
+                match_id=match_id,
+                match_title=scorecard["title"],
+                innings_data=active_inn,
+            )
+        )
+
     return {
         "ball": serialized_ball,
         "scorecard": scorecard,
         "duplicate": False,
         "overCompleted": over_completed,
+        "inningsEnded": innings_ended,
         "predictionsScored": predictions_scored,
     }
+
+
+@router.post("/{match_id}/simulate")
+async def simulate_delivery(
+    match_id: str,
+    payload: SimulateBallRequest,
+    _admin: dict = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+):
+    return await execute_delivery(db=db, match_id=match_id, payload=payload)
+
+
+@contract_router.post("/{match_id}/simulate")
+async def simulate_delivery_contract(
+    match_id: str,
+    payload: SimulateBallRequest,
+    _admin: dict = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+):
+    """Required contract alias: POST /api/matches/:id/simulate (admin only)."""
+    return await execute_delivery(db=db, match_id=match_id, payload=payload)

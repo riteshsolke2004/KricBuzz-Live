@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { getWebSocketBaseUrl, TOKEN_STORAGE_KEY } from '../services/api';
-import type { BallRecord, ChatMessage, CommentaryItem, MatchSummary, Scorecard } from '../types';
+import type {
+  BallRecord,
+  ChatMessage,
+  CommentaryItem,
+  InningsHighlight,
+  MatchSummary,
+  Scorecard,
+} from '../types';
 
 export type WsConnectionStatus = 'CONNECTING' | 'REPLAYING' | 'LIVE' | 'RECONNECTING' | 'OFFLINE';
 
@@ -20,6 +27,7 @@ interface UseMatchWebSocketOptions {
   onChat?: (msg: ChatMessage) => void;
   onMatchStatus?: (summary: MatchSummary, scorecard?: Scorecard) => void;
   onPredictionScored?: (data: { innings: number; overNumber: number; actualRuns: number; scoredCount: number }) => void;
+  onInningsSummary?: (summary: InningsHighlight) => void;
 }
 
 /**
@@ -36,6 +44,7 @@ export function useMatchWebSocket({
   onChat,
   onMatchStatus,
   onPredictionScored,
+  onInningsSummary,
 }: UseMatchWebSocketOptions) {
   const [status, setStatus] = useState<WsConnectionStatus>('CONNECTING');
   const [lastSequence, setLastSequence] = useState<number>(initialSequence);
@@ -43,8 +52,8 @@ export function useMatchWebSocket({
 
   const lastSeqRef = useRef<number>(initialSequence);
   const seenSeqsRef = useRef<Set<number>>(new Set());
-  const callbacksRef = useRef({ onBall, onCommentary, onChat, onMatchStatus, onPredictionScored });
-  callbacksRef.current = { onBall, onCommentary, onChat, onMatchStatus, onPredictionScored };
+  const callbacksRef = useRef({ onBall, onCommentary, onChat, onMatchStatus, onPredictionScored, onInningsSummary });
+  callbacksRef.current = { onBall, onCommentary, onChat, onMatchStatus, onPredictionScored, onInningsSummary };
 
   useEffect(() => {
     if (initialSequence > lastSeqRef.current) {
@@ -101,7 +110,7 @@ export function useMatchWebSocket({
           }
 
           if (type === 'ball') {
-            const seq = Number(msg.sequenceNumber || 0);
+            const seq = Number(msg.seq ?? msg.sequenceNumber ?? 0);
             if (seq > 0 && seenSeqsRef.current.has(seq)) {
               // Strictly prevent duplicate delivery processing on the client
               return;
@@ -114,6 +123,11 @@ export function useMatchWebSocket({
               }
             }
             callbacksRef.current.onBall?.(msg.data as BallWsPayload, Boolean(msg.replayed));
+            return;
+          }
+
+          if (type === 'innings_summary') {
+            callbacksRef.current.onInningsSummary?.(msg.data as InningsHighlight);
             return;
           }
 

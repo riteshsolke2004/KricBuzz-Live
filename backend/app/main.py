@@ -11,7 +11,8 @@ from app.api import ai, auth, chat, live_feed, matches, news, predictions, simul
 from app.core.config import get_settings
 from app.core.security import decode_access_token
 from app.database.mongodb import get_database, mongo
-from app.services.live_sync_service import run_live_sync_loop
+from app.services.demo_simulator import run_demo_simulator_loop
+from app.services.live_sync_service import mark_live_feed_viewed, run_live_sync_loop
 from app.services.news_service import run_news_sync_loop
 from app.services.match_service import (
     build_and_sync_scorecard,
@@ -32,24 +33,25 @@ logger = logging.getLogger("cricketlive")
 async def lifespan(_app: FastAPI):
     await mongo.connect()
     s = get_settings()
+    await ws_manager.attach_redis_bridge(s.redis_url)
     sync_task: Optional[asyncio.Task] = None
+    demo_task: Optional[asyncio.Task] = None
     if s.cricketdata_sync_enabled and s.has_cricketdata and s.data_source in ("live", "hybrid"):
         sync_task = asyncio.create_task(run_live_sync_loop(mongo.get_db()))
+    if s.demo_simulator_enabled:
+        demo_task = asyncio.create_task(run_demo_simulator_loop(mongo.get_db()))
     news_task = asyncio.create_task(run_news_sync_loop(mongo.get_db()))
     try:
         yield
     finally:
-        news_task.cancel()
-        try:
-            await news_task
-        except asyncio.CancelledError:
-            pass
-        if sync_task is not None:
-            sync_task.cancel()
-            try:
-                await sync_task
-            except asyncio.CancelledError:
-                pass
+        for task in (news_task, demo_task, sync_task):
+            if task is not None:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+        await ws_manager.detach_redis_bridge()
         await mongo.close()
 
 
@@ -88,6 +90,7 @@ async def global_exception_handler(_request: Request, exc: Exception):
 app.include_router(auth.router)
 app.include_router(matches.router)
 app.include_router(simulator.router)
+app.include_router(simulator.contract_router)
 app.include_router(live_feed.router)
 app.include_router(predictions.router)
 app.include_router(chat.router)
@@ -96,6 +99,7 @@ app.include_router(news.router)
 
 
 @app.get("/health", tags=["Health"])
+@app.get("/api/health", tags=["Health"])
 async def health_check():
     db_ok = False
     try:
@@ -108,6 +112,7 @@ async def health_check():
         "status": "ok" if db_ok else "degraded",
         "database": "connected" if db_ok else "disconnected",
         "wsConnections": await ws_manager.active_connections_count(),
+        "redisPubSub": ws_manager.redis_enabled,
         "dataSource": "simulated",
     }
 
@@ -148,6 +153,7 @@ async def match_websocket(
             username = None
 
     db = get_database()
+    mark_live_feed_viewed()
 
     async def load_missed_events(m_id: str, since_seq: int):
         missed = await get_match_balls(db, m_id, since_seq=since_seq)
@@ -158,10 +164,12 @@ async def match_websocket(
         events = []
         last_idx = len(missed) - 1
         for idx, b in enumerate(missed):
+            seq_val = int(b["sequenceNumber"])
             events.append({
                 "type": "ball",
                 "matchId": m_id,
-                "sequenceNumber": int(b["sequenceNumber"]),
+                "seq": seq_val,
+                "sequenceNumber": seq_val,
                 "replayed": True,
                 "data": {
                     "ball": serialize_ball(b),

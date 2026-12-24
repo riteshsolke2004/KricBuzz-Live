@@ -23,17 +23,33 @@ class UserLoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=128)
 
 
+class UserSignupRequest(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=6, max_length=128)
+    name: str = Field(min_length=1, max_length=100)
+
+    @field_validator("name")
+    @classmethod
+    def strip_name(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Name cannot be empty")
+        return cleaned
+
+
 class UserPublic(BaseModel):
     id: str
     fullName: str
+    name: Optional[str] = None
     username: str
     email: str
-    role: Literal["USER", "ADMIN"]
+    role: str
     totalPoints: int = 0
     createdAt: datetime
 
 
 class AuthResponse(BaseModel):
+    token: str
     accessToken: str
     tokenType: str = "bearer"
     user: UserPublic
@@ -143,17 +159,25 @@ class PredictionCreateRequest(BaseModel):
     predictedBucket: PredictionBucket
 
 
+class MatchPredictionRequest(BaseModel):
+    innings: int = Field(ge=1, le=2)
+    over: int = Field(ge=1, le=90)
+    bucket: PredictionBucket
+
+
 # --- Chat Schemas ---
 
 class ChatCreateRequest(BaseModel):
-    message: str = Field(min_length=1, max_length=500)
+    message: Optional[str] = Field(default=None, max_length=500)
+    text: Optional[str] = Field(default=None, max_length=500)
 
-    @field_validator("message")
-    @classmethod
-    def strip_msg(cls, v: str) -> str:
-        cleaned = v.strip()
+    def resolved_text(self) -> str:
+        raw = self.text if self.text is not None else self.message
+        cleaned = (raw or "").strip()
         if not cleaned:
-            raise ValueError("Message cannot be empty")
+            raise ValueError("Message text cannot be empty")
+        if len(cleaned) > 500:
+            raise ValueError("Message exceeds 500 characters")
         return cleaned
 
 
@@ -166,6 +190,18 @@ class AIAskRequest(BaseModel):
     @field_validator("question")
     @classmethod
     def strip_q(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Question cannot be empty")
+        return cleaned
+
+
+class MatchAskRequest(BaseModel):
+    question: str = Field(min_length=2, max_length=500)
+
+    @field_validator("question")
+    @classmethod
+    def strip_mq(cls, v: str) -> str:
         cleaned = v.strip()
         if not cleaned:
             raise ValueError("Question cannot be empty")

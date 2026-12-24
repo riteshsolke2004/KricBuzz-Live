@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Alert,
   Avatar,
@@ -9,9 +9,10 @@ import {
   Paper,
   Stack,
   TextField,
+  Tooltip,
   Typography,
 } from '@mui/material';
-import { Bot, Send, Sparkles, User as UserIcon } from 'lucide-react';
+import { Bot, Mic, MicOff, Send, Sparkles, User as UserIcon } from 'lucide-react';
 import { api, extractErrorMessage } from '../services/api';
 import { BRAND_COLORS } from '../theme/theme';
 import type { AIAskResponse } from '../types';
@@ -48,7 +49,42 @@ export const AskAIPanel: React.FC<{ matchId: string; matchTitle?: string; height
   ]);
   const [question, setQuestion] = useState('');
   const [loading, setLoading] = useState(false);
+  const [listening, setListening] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const recognitionRef = useRef<any>(null);
+
+  const toggleVoiceInput = () => {
+    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRec) {
+      setError('Voice input is not supported in this browser. Try Chrome or Edge.');
+      return;
+    }
+    if (listening && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setListening(false);
+      return;
+    }
+    setError(null);
+    const rec = new SpeechRec();
+    rec.lang = 'en-IN';
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+    rec.onstart = () => setListening(true);
+    rec.onresult = (event: any) => {
+      const transcript = event?.results?.[0]?.[0]?.transcript || '';
+      if (transcript.trim()) {
+        setQuestion(transcript.trim());
+        sendQuestion(transcript.trim());
+      }
+    };
+    rec.onerror = () => {
+      setListening(false);
+      setError('Could not capture voice input. Please try again.');
+    };
+    rec.onend = () => setListening(false);
+    recognitionRef.current = rec;
+    rec.start();
+  };
 
   const sendQuestion = async (q: string) => {
     const cleaned = q.trim();
@@ -195,11 +231,26 @@ export const AskAIPanel: React.FC<{ matchId: string; matchTitle?: string; height
           <TextField
             fullWidth
             size="small"
-            placeholder="Ask about score, striker, run rate, wickets, top scorer..."
+            placeholder={listening ? 'Listening... speak your question' : 'Ask about score, striker, run rate, wickets, top scorer...'}
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
             disabled={loading}
           />
+          <Tooltip title={listening ? 'Stop voice input' : 'Voice Ask the match'}>
+            <IconButton
+              type="button"
+              onClick={toggleVoiceInput}
+              disabled={loading}
+              aria-label={listening ? 'Stop voice input' : 'Ask with voice'}
+              sx={{
+                bgcolor: listening ? BRAND_COLORS.wicketRed : '#F1F5F9',
+                color: listening ? '#FFFFFF' : BRAND_COLORS.navy,
+                '&:hover': { bgcolor: listening ? BRAND_COLORS.wicketDark : '#E2E8F0' },
+              }}
+            >
+              {listening ? <MicOff size={18} /> : <Mic size={18} />}
+            </IconButton>
+          </Tooltip>
           <IconButton
             type="submit"
             disabled={!question.trim() || loading}

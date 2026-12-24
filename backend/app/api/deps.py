@@ -56,6 +56,6 @@ async def get_optional_user(
 async def require_admin(
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    if current_user.get("role") != "ADMIN":
+    if str(current_user.get("role", "")).upper() != "ADMIN":
         raise ForbiddenError("Administrator access required")
     return current_user

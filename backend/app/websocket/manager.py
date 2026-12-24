@@ -26,6 +26,8 @@ from typing import Any, Callable, Awaitable, Dict, List, Optional, Set
 
 from fastapi import WebSocket
 
+from app.websocket.redis_bridge import RedisPubSubBridge
+
 logger = logging.getLogger("cricketlive.ws")
 
 
@@ -72,11 +74,14 @@ class MatchHub:
                 return
             buffered = sorted(
                 conn.buffer,
-                key=lambda evt: (0 if evt.get("sequenceNumber") is not None else 1, evt.get("sequenceNumber") or 0),
+                key=lambda evt: (
+                    0 if (evt.get("seq") is not None or evt.get("sequenceNumber") is not None) else 1,
+                    int(evt.get("seq") if evt.get("seq") is not None else (evt.get("sequenceNumber") or 0)),
+                ),
             )
             conn.buffer.clear()
             for evt in buffered:
-                seq = evt.get("sequenceNumber")
+                seq = evt.get("seq") if evt.get("seq") is not None else evt.get("sequenceNumber")
                 if seq is not None and evt.get("type") == "ball":
                     if int(seq) <= conn.last_sent_seq:
                         continue  # Deduplicate event already sent during replay
@@ -100,7 +105,7 @@ class MatchHub:
     async def broadcast(self, event: Dict[str, Any]) -> None:
         """Broadcast an event to all subscribers of this match, respecting replay buffers."""
         async with self.lock:
-            seq = event.get("sequenceNumber")
+            seq = event.get("seq") if event.get("seq") is not None else event.get("sequenceNumber")
             is_ball = event.get("type") == "ball" and seq is not None
             for conn in list(self.clients):
                 if conn.state == "CLOSED":
@@ -119,6 +124,22 @@ class WebSocketManager:
     def __init__(self) -> None:
         self._hubs: Dict[str, MatchHub] = {}
         self._global_lock = asyncio.Lock()
+        self._redis_bridge: Optional[RedisPubSubBridge] = None
+
+    async def attach_redis_bridge(self, redis_url: str) -> None:
+        if not (redis_url or "").strip():
+            return
+        self._redis_bridge = RedisPubSubBridge(redis_url)
+        await self._redis_bridge.start(self._broadcast_local_only)
+
+    async def detach_redis_bridge(self) -> None:
+        if self._redis_bridge is not None:
+            await self._redis_bridge.stop()
+            self._redis_bridge = None
+
+    @property
+    def redis_enabled(self) -> bool:
+        return bool(self._redis_bridge and self._redis_bridge.enabled)
 
     async def get_hub(self, match_id: str) -> MatchHub:
         async with self._global_lock:
@@ -128,9 +149,14 @@ class WebSocketManager:
                 self._hubs[match_id] = hub
             return hub
 
-    async def broadcast_match_event(self, match_id: str, event: Dict[str, Any]) -> None:
+    async def _broadcast_local_only(self, match_id: str, event: Dict[str, Any]) -> None:
         hub = await self.get_hub(match_id)
         await hub.broadcast(event)
+
+    async def broadcast_match_event(self, match_id: str, event: Dict[str, Any]) -> None:
+        await self._broadcast_local_only(match_id, event)
+        if self._redis_bridge and self._redis_bridge.enabled:
+            await self._redis_bridge.publish(match_id, event)
 
     async def active_connections_count(self, match_id: Optional[str] = None) -> int:
         if match_id:
@@ -180,7 +206,8 @@ class WebSocketManager:
             missed_events = await load_missed_events(match_id, max(0, since))
             replayed_count = 0
             for evt in missed_events:
-                seq = int(evt.get("sequenceNumber", 0))
+                seq_raw = evt.get("seq") if evt.get("seq") is not None else evt.get("sequenceNumber", 0)
+                seq = int(seq_raw)
                 if seq <= conn.last_sent_seq:
                     continue
                 conn.last_sent_seq = seq

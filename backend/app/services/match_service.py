@@ -59,6 +59,8 @@ def serialize_match_summary(match_doc: Dict[str, Any]) -> Dict[str, Any]:
             "lastOverCompleted": False,
         },
         "inningsSummary": match_doc.get("inningsSummary") or {},
+        "inningsHighlights": match_doc.get("inningsHighlights") or {},
+        "demoCycle": match_doc.get("demoCycle"),
         "lastSequenceNumber": int(match_doc.get("lastSequenceNumber", 0)),
         "isSimulated": bool(match_doc.get("isSimulated", True)),
         "dataSource": match_doc.get("dataSource", "SIMULATED"),
@@ -85,12 +87,15 @@ async def get_match_balls(
     match_id: str,
     since_seq: int = 0,
     innings: Optional[int] = None,
+    cycle: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
     query: Dict[str, Any] = {"matchId": match_id}
     if since_seq > 0:
         query["sequenceNumber"] = {"$gt": since_seq}
     if innings is not None:
         query["innings"] = innings
+    if cycle is not None:
+        query["cycle"] = cycle
     cursor = db.balls.find(query).sort("sequenceNumber", ASCENDING)
     return await cursor.to_list(length=5000)
 
@@ -225,9 +230,12 @@ async def build_and_sync_scorecard(
             "inningsSummary": inn_sum,
         }
 
-    balls = await get_match_balls(db, match_id)
+    balls = await get_match_balls(db, match_id, cycle=doc.get("demoCycle"))
     scorecard = reconstruct_match_scorecard(doc, balls)
     scorecard["dataSource"] = "SIMULATED"
+    scorecard["inningsHighlights"] = doc.get("inningsHighlights") or {}
+    if doc.get("demoCycle") is not None:
+        scorecard["demoCycle"] = doc.get("demoCycle")
 
     if sync_match_doc:
         now = datetime.now(timezone.utc)
@@ -334,6 +342,7 @@ def serialize_ball(ball: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "id": str(ball["_id"]),
         "matchId": ball["matchId"],
+        "seq": int(ball["sequenceNumber"]),
         "sequenceNumber": int(ball["sequenceNumber"]),
         "innings": int(ball["innings"]),
         "overNumber": int(ball["overNumber"]),
@@ -393,6 +402,7 @@ def serialize_chat(doc: Dict[str, Any]) -> Dict[str, Any]:
         "userId": doc["userId"],
         "username": doc["username"],
         "message": doc["message"],
+        "text": doc["message"],
         "moderationStatus": doc.get("moderationStatus", "APPROVED"),
         "moderationProvider": doc.get("moderationProvider", "LOCAL_POLICY"),
         "createdAt": doc.get("createdAt").isoformat() if isinstance(doc.get("createdAt"), datetime) else doc.get("createdAt"),

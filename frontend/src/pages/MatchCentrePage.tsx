@@ -14,6 +14,8 @@ import {
 } from '@mui/material';
 import {
   BarChart3,
+  Bell,
+  BellOff,
   Bot,
   Calendar,
   ClipboardList,
@@ -49,6 +51,7 @@ import type {
   BallRecord,
   ChatMessage,
   CommentaryItem,
+  InningsHighlight,
   MatchSummary,
   PredictionItem,
   Scorecard,
@@ -68,6 +71,8 @@ export const MatchCentrePage: React.FC = () => {
   const [commentary, setCommentary] = useState<CommentaryItem[]>([]);
   const [chats, setChats] = useState<ChatMessage[]>([]);
   const [predictions, setPredictions] = useState<PredictionItem[]>([]);
+  const [inningsHighlights, setInningsHighlights] = useState<Record<string, InningsHighlight>>({});
+  const [wicketAlertsEnabled, setWicketAlertsEnabled] = useState<boolean>(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<MatchTabKey>('live');
@@ -93,15 +98,17 @@ export const MatchCentrePage: React.FC = () => {
         const [mRes, scRes, bRes, cRes, chRes] = await Promise.all([
           api.get<MatchSummary>(`/api/matches/${matchId}`),
           api.get<Scorecard>(`/api/matches/${matchId}/scorecard`),
-          api.get<BallRecord[]>(`/api/matches/${matchId}/balls`),
+          api.get<BallRecord[] | { balls: BallRecord[] }>(`/api/matches/${matchId}/balls`),
           api.get<CommentaryItem[]>(`/api/matches/${matchId}/commentary?limit=120`),
           api.get<ChatMessage[]>(`/api/matches/${matchId}/chat`),
         ]);
         if (!active) return;
         setMatch(mRes.data);
         setScorecard(scRes.data);
+        setInningsHighlights(scRes.data.inningsHighlights || {});
         setInningsTab(Math.max(0, scRes.data.innings.length - 1));
-        setBalls(bRes.data);
+        const loadedBalls = Array.isArray(bRes.data) ? bRes.data : bRes.data?.balls || [];
+        setBalls(loadedBalls);
         setCommentary(cRes.data);
         setChats(chRes.data);
         // Smart Cricbuzz-style default tab based on match status
@@ -125,6 +132,25 @@ export const MatchCentrePage: React.FC = () => {
     };
   }, [matchId]);
 
+  const toggleWicketAlerts = async () => {
+    if (!('Notification' in window)) {
+      notify('Browser notifications are not supported in this browser.', 'warning');
+      return;
+    }
+    if (wicketAlertsEnabled) {
+      setWicketAlertsEnabled(false);
+      notify('Wicket alerts paused.', 'info');
+      return;
+    }
+    const permission = await Notification.requestPermission();
+    if (permission === 'granted') {
+      setWicketAlertsEnabled(true);
+      notify('Wicket push notifications enabled!', 'success');
+    } else {
+      notify('Please allow browser notifications to receive wicket alerts.', 'warning');
+    }
+  };
+
   useEffect(() => {
     loadPredictions();
   }, [loadPredictions]);
@@ -140,6 +166,9 @@ export const MatchCentrePage: React.FC = () => {
       });
       if (payload.scorecard) {
         setScorecard(payload.scorecard);
+        if (payload.scorecard.inningsHighlights) {
+          setInningsHighlights(payload.scorecard.inningsHighlights);
+        }
         setInningsTab(Math.max(0, payload.scorecard.innings.length - 1));
       }
       if (payload.predictionsScored && payload.predictionsScored.scoredCount > 0) {
@@ -147,10 +176,21 @@ export const MatchCentrePage: React.FC = () => {
         refreshUser();
       }
       if (!replayed && payload.ball.wicket?.isWicket) {
-        notify(`WICKET! ${payload.ball.wicket.playerOut} dismissed!`, 'error');
+        const wicketMsg = `WICKET! ${payload.ball.wicket.playerOut} dismissed!`;
+        notify(wicketMsg, 'error');
+        if (wicketAlertsEnabled && 'Notification' in window && Notification.permission === 'granted') {
+          new Notification(`${scorecard?.title || 'CricketLive'} — WICKET!`, {
+            body: `${payload.ball.wicket.playerOut} (${payload.ball.wicket.dismissalType || 'OUT'}) • ${payload.ball.displayOver} ov`,
+            icon: '/favicon.svg',
+          });
+        }
       } else if (!replayed && payload.ball.deliveryType === 'SIX') {
         notify(`SIX! ${payload.ball.batsman} clears the ropes!`, 'info');
       }
+    },
+    onInningsSummary: (summary) => {
+      setInningsHighlights((prev) => ({ ...prev, [String(summary.innings)]: summary }));
+      notify(`Innings ${summary.innings} AI summary is ready!`, 'info');
     },
     onCommentary: (item) => {
       setCommentary((prev) => {
@@ -272,19 +312,38 @@ export const MatchCentrePage: React.FC = () => {
             )}
           </Stack>
 
-          <Chip
-            size="small"
-            icon={wsBadgeProps.icon}
-            label={`${wsBadgeProps.label} • Seq #${lastSequence}`}
-            sx={{
-              bgcolor: wsBadgeProps.bg,
-              color: wsBadgeProps.color,
-              fontWeight: 800,
-              fontSize: '0.7rem',
-              height: 24,
-              '& .MuiChip-icon': { color: wsBadgeProps.color },
-            }}
-          />
+          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+            <Chip
+              size="small"
+              clickable
+              onClick={toggleWicketAlerts}
+              icon={wicketAlertsEnabled ? <Bell size={13} /> : <BellOff size={13} />}
+              label={wicketAlertsEnabled ? 'Wicket Alerts ON' : 'Wicket Alerts'}
+              aria-label="Toggle wicket push notifications"
+              sx={{
+                bgcolor: wicketAlertsEnabled ? 'rgba(16, 217, 168, 0.25)' : 'rgba(255,255,255,0.12)',
+                color: wicketAlertsEnabled ? '#5EEAD4' : 'rgba(255,255,255,0.85)',
+                border: wicketAlertsEnabled ? '1px solid rgba(16, 217, 168, 0.45)' : '1px solid rgba(255,255,255,0.16)',
+                fontWeight: 700,
+                fontSize: '0.7rem',
+                height: 24,
+                '& .MuiChip-icon': { color: wicketAlertsEnabled ? '#5EEAD4' : 'rgba(255,255,255,0.75)' },
+              }}
+            />
+            <Chip
+              size="small"
+              icon={wsBadgeProps.icon}
+              label={`${wsBadgeProps.label} • Seq #${lastSequence}`}
+              sx={{
+                bgcolor: wsBadgeProps.bg,
+                color: wsBadgeProps.color,
+                fontWeight: 800,
+                fontSize: '0.7rem',
+                height: 24,
+                '& .MuiChip-icon': { color: wsBadgeProps.color },
+              }}
+            />
+          </Stack>
         </Stack>
 
         <Typography variant="subtitle1" sx={{ color: 'rgba(255,255,255,0.78)', fontWeight: 600, mb: 0.5 }}>
@@ -591,6 +650,45 @@ export const MatchCentrePage: React.FC = () => {
       {scorecard.lastSixDeliveries.length > 0 && (
         <Paper variant="outlined" sx={{ px: 2.5, py: 1.6, borderRadius: 3, bgcolor: '#FFFFFF' }}>
           <CurrentOverBar balls={scorecard.lastSixDeliveries} title="Last 6 Legal Deliveries" />
+        </Paper>
+      )}
+
+      {/* G2: AI Innings Summary Highlights */}
+      {Object.keys(inningsHighlights).length > 0 && (
+        <Paper
+          variant="outlined"
+          sx={{
+            p: 2.25,
+            borderRadius: 3,
+            bgcolor: '#F0FDF9',
+            borderColor: '#99F6E4',
+          }}
+        >
+          <Stack spacing={1.5}>
+            {Object.keys(inningsHighlights)
+              .sort()
+              .map((key) => {
+                const h = inningsHighlights[key];
+                return (
+                  <Box key={key}>
+                    <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.75 }}>
+                      <Sparkles size={15} color={BRAND_COLORS.green} />
+                      <Typography variant="subtitle2" fontWeight={800} color={BRAND_COLORS.navy}>
+                        Innings {h.innings} AI Summary — {h.battingTeam}
+                      </Typography>
+                      <Chip size="small" label={h.provider} sx={{ height: 20, fontSize: '0.65rem', fontWeight: 700 }} />
+                    </Stack>
+                    <Stack component="ul" spacing={0.4} sx={{ m: 0, pl: 2.5 }}>
+                      {h.highlights.map((line, i) => (
+                        <Typography key={i} component="li" variant="body2" color="text.secondary">
+                          {line}
+                        </Typography>
+                      ))}
+                    </Stack>
+                  </Box>
+                );
+              })}
+          </Stack>
         </Paper>
       )}
 

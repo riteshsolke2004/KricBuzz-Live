@@ -1,4 +1,4 @@
-export type UserRole = 'USER' | 'ADMIN';
+export type UserRole = 'USER' | 'ADMIN' | 'fan' | 'admin';
 export type MatchFormat = 'T20' | 'ODI' | 'T10' | 'TEST';
 export type MatchStatus = 'UPCOMING' | 'LIVE' | 'PAUSED' | 'COMPLETED';
 export type ExtrasType = 'NONE' | 'WIDE' | 'NO_BALL' | 'BYE' | 'LEG_BYE';
@@ -8,6 +8,7 @@ export type PredictionBucket = '0-5' | '6-10' | '11+';
 export interface User {
   id: string;
   fullName: string;
+  name?: string;
   username: string;
   email: string;
   role: UserRole;
@@ -16,9 +17,18 @@ export interface User {
 }
 
 export interface AuthResponse {
+  token?: string;
   accessToken: string;
   tokenType: string;
   user: User;
+}
+
+export interface InningsHighlight {
+  innings: number;
+  battingTeam?: string;
+  highlights: string[];
+  provider: string;
+  generatedAt?: string;
 }
 
 export interface TeamInfo {
@@ -207,11 +217,13 @@ export interface Scorecard {
   lastSixDeliveries: BallBadge[];
   innings: InningsDetail[];
   inningsSummary: Record<string, InningsShort>;
+  inningsHighlights?: Record<string, InningsHighlight>;
 }
 
 export interface BallRecord {
   id: string;
   matchId: string;
+  seq?: number;
   sequenceNumber: number;
   innings: number;
   overNumber: number;
