@@ -108,15 +108,32 @@ async def build_and_sync_scorecard(
         snapshot = doc.get("externalScoreSnapshot")
         if snapshot:
             last_synced = doc.get("lastSyncedAt")
+            # Always overlay the latest /cricScore summary totals so live updates never look stale
+            live_cs = doc.get("currentScore") or snapshot.get("currentScore")
+            live_inn_sum = doc.get("inningsSummary") or snapshot.get("inningsSummary") or {}
+            merged_innings = list(snapshot.get("innings") or [])
+            if merged_innings and live_cs:
+                latest_inn = {**merged_innings[-1]}
+                latest_inn["runs"] = int(live_cs.get("runs", latest_inn["runs"]))
+                latest_inn["wickets"] = int(live_cs.get("wickets", latest_inn["wickets"]))
+                latest_inn["overs"] = live_cs.get("overs", latest_inn["overs"])
+                latest_inn["legalBalls"] = int(live_cs.get("legalBalls", latest_inn["legalBalls"]))
+                latest_inn["runRate"] = float(live_cs.get("runRate", latest_inn["runRate"]))
+                merged_innings[-1] = latest_inn
             return {
                 **snapshot,
+                "status": doc.get("status", snapshot.get("status")),
+                "result": doc.get("result") or snapshot.get("result"),
+                "currentScore": live_cs,
+                "inningsSummary": live_inn_sum,
+                "innings": merged_innings,
                 "isSimulated": False,
                 "dataSource": "LIVE_API",
-                "tossWinner": snapshot.get("tossWinner") or doc.get("tossWinner"),
-                "tossDecision": snapshot.get("tossDecision") or doc.get("tossDecision"),
+                "tossWinner": doc.get("tossWinner") or snapshot.get("tossWinner"),
+                "tossDecision": doc.get("tossDecision") or snapshot.get("tossDecision"),
                 "tossText": format_toss_text(
-                    snapshot.get("tossWinner") or doc.get("tossWinner"),
-                    snapshot.get("tossDecision") or doc.get("tossDecision"),
+                    doc.get("tossWinner") or snapshot.get("tossWinner"),
+                    doc.get("tossDecision") or snapshot.get("tossDecision"),
                 ),
                 "hasSquad": doc.get("hasSquad"),
                 "fantasyEnabled": doc.get("fantasyEnabled"),

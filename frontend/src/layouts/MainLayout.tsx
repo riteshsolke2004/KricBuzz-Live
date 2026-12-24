@@ -31,6 +31,7 @@ import {
   Home,
   LogOut,
   Menu as MenuIcon,
+  Newspaper,
   Radio,
   ShieldCheck,
   Trophy,
@@ -47,6 +48,7 @@ const NAV_ITEMS = [
   { label: 'Live', path: '/live', icon: <Radio size={18} /> },
   { label: 'Upcoming', path: '/upcoming', icon: <Calendar size={18} /> },
   { label: 'Results', path: '/completed', icon: <CheckCircle2 size={18} /> },
+  { label: 'News', path: '/news', icon: <Newspaper size={18} /> },
   { label: 'Leaderboard', path: '/leaderboard', icon: <Trophy size={18} /> },
   { label: 'AI Assistant', path: '/assistant', icon: <Bot size={18} /> },
 ];
@@ -459,7 +461,7 @@ export const MainLayout: React.FC = () => {
                 </Typography>
                 <Stack spacing={1.15}>
                   {[
-                    { label: 'Over Predictions', to: '/home' },
+                    { label: 'Latest News', to: '/news' },
                     { label: 'Leaderboard Podium', to: '/leaderboard' },
                     { label: 'AI Match Analyst', to: '/assistant' },
                     { label: 'My Profile', to: '/profile' },

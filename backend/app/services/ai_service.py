@@ -73,20 +73,24 @@ async def _call_groq(system_prompt: str, user_prompt: str, max_tokens: int = 260
         "Authorization": f"Bearer {settings.groq_api_key}",
         "Content-Type": "application/json",
     }
-    payload = {
+    # Reasoning models (e.g., openai/gpt-oss-20b) need headroom so reasoning doesn't starve content
+    effective_max_tokens = max(max_tokens, 700) if "gpt-oss" in settings.groq_model else max_tokens
+    payload: Dict[str, Any] = {
         "model": settings.groq_model,
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
         "temperature": 0.4,
-        "max_tokens": max_tokens,
+        "max_tokens": effective_max_tokens,
     }
-    async with httpx.AsyncClient(timeout=12.0) as client:
+    if "gpt-oss" in settings.groq_model:
+        payload["reasoning_effort"] = "low"
+    async with httpx.AsyncClient(timeout=15.0) as client:
         resp = await client.post(url, headers=headers, json=payload)
         resp.raise_for_status()
         data = resp.json()
-        return data["choices"][0]["message"]["content"].strip()
+        return (data["choices"][0]["message"].get("content") or "").strip()
 
 
 async def _call_llm(system_prompt: str, user_prompt: str, max_tokens: int = 260) -> Tuple[Optional[str], Optional[str]]:

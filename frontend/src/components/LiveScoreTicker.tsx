@@ -28,17 +28,22 @@ export const LiveScoreTicker: React.FC = () => {
   useEffect(() => {
     if (!visible) return;
     let active = true;
-    api
-      .get<MatchSummary[]>('/api/matches')
-      .then(({ data }) => {
-        if (!active) return;
-        const rank: Record<string, number> = { LIVE: 0, PAUSED: 1, UPCOMING: 2, COMPLETED: 3 };
-        const sorted = [...data].sort((a, b) => (rank[a.status] ?? 9) - (rank[b.status] ?? 9));
-        setMatches(sorted.slice(0, 12));
-      })
-      .catch(() => {});
+    const fetchTicker = () => {
+      api
+        .get<MatchSummary[]>('/api/matches')
+        .then(({ data }) => {
+          if (!active) return;
+          const rank: Record<string, number> = { LIVE: 0, PAUSED: 1, UPCOMING: 2, COMPLETED: 3 };
+          const sorted = [...data].sort((a, b) => (rank[a.status] ?? 9) - (rank[b.status] ?? 9));
+          setMatches(sorted.slice(0, 12));
+        })
+        .catch(() => {});
+    };
+    fetchTicker();
+    const timer = window.setInterval(fetchTicker, 30000);
     return () => {
       active = false;
+      window.clearInterval(timer);
     };
   }, [visible, location.pathname]);
 

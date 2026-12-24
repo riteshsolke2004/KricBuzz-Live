@@ -22,6 +22,7 @@ from app.services.providers.cricketdata import (
     CricketDataError,
     CricketDataProvider,
     _today_usage_id,
+    normalize_cricapi_cricscore,
     normalize_cricapi_match,
     normalize_cricapi_scorecard,
 )
@@ -58,33 +59,70 @@ async def get_live_feed_status(db: AsyncIOMotorDatabase) -> Dict[str, Any]:
 async def sync_current_matches(
     db: AsyncIOMotorDatabase,
     provider: Optional[CricketDataProvider] = None,
-    max_matches: int = 25,
+    max_matches: int = 60,
 ) -> Dict[str, Any]:
-    """Fetch `/currentMatches` (1 API hit) and upsert normalized matches into MongoDB."""
+    """
+    Sync live, upcoming, and recent completed matches in ONE SINGLE API HIT
+    using CricketData.org `/cricScore` (returns ~200 matches including today's
+    international fixtures like IND vs SL and live domestic games).
+    Falls back to `/currentMatches` only if caller mocks it without cricScore.
+    """
     prov = provider or CricketDataProvider()
-    raw_list, info = await prov.fetch_current_matches(db, offset=0)
+    used_cricscore = True
+    try:
+        raw_list, info = await prov.fetch_cricscore(db)
+    except CricketDataError as exc:
+        if "not found" in str(exc).lower() or "404" in str(exc):
+            used_cricscore = False
+            raw_list, info = await prov.fetch_current_matches(db, offset=0)
+        else:
+            raise
+
     now = datetime.now(timezone.utc)
+
+    # Filter out noisy amateur softball leagues and prioritize LIVE -> UPCOMING -> COMPLETED
+    def _priority(raw: Dict[str, Any]) -> Tuple[int, int, str]:
+        series = (raw.get("series") or raw.get("name") or "").lower()
+        is_softball = 1 if "softball" in series else 0
+        if used_cricscore:
+            ms = (raw.get("ms") or "").lower()
+            st_rank = 0 if ms == "live" else (1 if ms == "fixture" else 2)
+        else:
+            st_rank = 0 if (raw.get("matchStarted") and not raw.get("matchEnded")) else (1 if not raw.get("matchStarted") else 2)
+        dt_str = str(raw.get("dateTimeGMT") or "")
+        return (is_softball, st_rank, dt_str if st_rank == 1 else "")
+
+    sorted_raw = sorted([r for r in raw_list if r.get("id")], key=_priority)
+    # Prefer non-softball matches so DB stays clean and relevant like Cricbuzz
+    non_softball = [r for r in sorted_raw if "softball" not in (r.get("series") or r.get("name") or "").lower()]
+    selected_raw = (non_softball if non_softball else sorted_raw)[:max_matches]
 
     upserted = 0
     updated = 0
     synced_summaries: List[Dict[str, Any]] = []
 
-    for raw in raw_list[:max_matches]:
-        if not raw.get("id"):
-            continue
-        norm = normalize_cricapi_match(raw)
+    for raw in selected_raw:
+        norm = normalize_cricapi_cricscore(raw) if used_cricscore else normalize_cricapi_match(raw)
         ext_id = norm["externalMatchId"]
         existing = await db.matches.find_one({"externalMatchId": ext_id})
 
         if existing:
+            # Preserve richer venue/toss/squads already fetched via /match_info
+            keep_venue = (
+                existing.get("venue")
+                if existing.get("infoSyncedAt") and existing.get("venue")
+                else norm["venue"]
+            )
+            keep_team_a = {**norm["teamA"], "players": existing["teamA"].get("players") or []}
+            keep_team_b = {**norm["teamB"], "players": existing["teamB"].get("players") or []}
             await db.matches.update_one(
                 {"_id": existing["_id"]},
                 {
                     "$set": {
                         "title": norm["title"],
-                        "teamA": norm["teamA"],
-                        "teamB": norm["teamB"],
-                        "venue": norm["venue"],
+                        "teamA": keep_team_a,
+                        "teamB": keep_team_b,
+                        "venue": keep_venue,
                         "matchFormat": norm["matchFormat"],
                         "totalOvers": norm["totalOvers"],
                         "scheduledAt": norm["scheduledAt"],
@@ -96,7 +134,7 @@ async def sync_current_matches(
                         "tossDecision": norm.get("tossDecision") or existing.get("tossDecision"),
                         "target": norm["target"],
                         "result": norm["result"],
-                        "winner": norm["winner"],
+                        "winner": norm["winner"] or existing.get("winner"),
                         "currentScore": norm["currentScore"],
                         "inningsSummary": norm["inningsSummary"],
                         "lastSyncedAt": now,
@@ -140,7 +178,7 @@ async def sync_current_matches(
         synced_summaries.append(summary)
 
     return {
-        "fetchedCount": len(raw_list),
+        "fetchedCount": len(selected_raw),
         "created": upserted,
         "updated": updated,
         "matches": synced_summaries,
@@ -474,15 +512,32 @@ async def sync_match_squads(
 
 
 async def run_live_sync_loop(db: AsyncIOMotorDatabase) -> None:
-    """Optional background sync loop (only started when CRICKETDATA_SYNC_ENABLED=true)."""
+    """
+    Quota-safe adaptive background sync loop for CricketData.org `/cricScore` (1 hit per cycle).
+    - When active WebSocket viewers are watching a match: syncs every 120s (2 min) for fresh live scores!
+    - When nobody is watching: falls back to `CRICKETDATA_SYNC_INTERVAL_SECONDS` (default 1200s / 20 min)
+      so your 100 hits/day free-tier quota is protected.
+    - Note: Upgrade to Plan S (2,000 hits/day) and lower `CRICKETDATA_SYNC_INTERVAL_SECONDS=60` for faster polling.
+    """
     settings = get_settings()
-    interval = max(60, int(settings.cricketdata_sync_interval_seconds))
-    logger.info("Starting CricketData.org background sync loop (interval=%ss, budget=%s/day)", interval, settings.cricketdata_daily_budget)
+    idle_interval = max(120, int(settings.cricketdata_sync_interval_seconds))
+    active_interval = min(120, idle_interval)
+    logger.info(
+        "Starting adaptive CricketData.org /cricScore loop (active=%ss, idle=%ss, budget=%s/day)",
+        active_interval,
+        idle_interval,
+        settings.cricketdata_daily_budget,
+    )
     while True:
         try:
             await sync_current_matches(db)
         except CricketDataError as exc:
             logger.warning("Background sync paused: %s", exc)
+        except asyncio.CancelledError:
+            raise
         except Exception as exc:
             logger.exception("Unexpected error in live sync loop: %s", exc)
-        await asyncio.sleep(interval)
+
+        viewers = await ws_manager.active_connections_count()
+        sleep_for = active_interval if viewers > 0 else idle_interval
+        await asyncio.sleep(sleep_for)

@@ -10,6 +10,7 @@ import { LandingPage } from './pages/LandingPage';
 import { LeaderboardPage } from './pages/LeaderboardPage';
 import { MatchCentrePage } from './pages/MatchCentrePage';
 import { MatchesListPage } from './pages/MatchesListPage';
+import { NewsPage } from './pages/NewsPage';
 
 export const App: React.FC = () => {
   return (
@@ -66,6 +67,14 @@ export const App: React.FC = () => {
             element={
               <ProtectedRoute>
                 <MatchCentrePage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/news"
+            element={
+              <ProtectedRoute>
+                <NewsPage />
               </ProtectedRoute>
             }
           />

@@ -19,6 +19,7 @@ import {
   Bot,
   Flame,
   MapPin,
+  Newspaper,
   Radio,
   Search,
   Sparkles,
@@ -28,9 +29,10 @@ import {
 } from 'lucide-react';
 import { Link as RouterLink } from 'react-router-dom';
 import { MatchCard } from '../components/MatchCard';
+import { formatRelativeTime, NewsBriefDialog } from '../components/NewsBriefDialog';
 import { api, extractErrorMessage } from '../services/api';
 import { BRAND_COLORS } from '../theme/theme';
-import type { LeaderboardEntry, MatchSummary } from '../types';
+import type { LeaderboardEntry, MatchSummary, NewsArticle, NewsListResponse } from '../types';
 
 const FILTER_CHIPS = [
   { id: 'ALL', label: 'All Matches' },
@@ -45,6 +47,8 @@ const FILTER_CHIPS = [
 export const HomePage: React.FC = () => {
   const [matches, setMatches] = useState<MatchSummary[]>([]);
   const [topUsers, setTopUsers] = useState<LeaderboardEntry[]>([]);
+  const [latestNews, setLatestNews] = useState<NewsArticle[]>([]);
+  const [activeNews, setActiveNews] = useState<NewsArticle | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<string>('ALL');
@@ -53,12 +57,14 @@ export const HomePage: React.FC = () => {
   useEffect(() => {
     const load = async () => {
       try {
-        const [mRes, lbRes] = await Promise.all([
+        const [mRes, lbRes, newsRes] = await Promise.all([
           api.get<MatchSummary[]>('/api/matches'),
           api.get<{ entries: LeaderboardEntry[] }>('/api/leaderboard?limit=5').catch(() => ({ data: { entries: [] } })),
+          api.get<NewsListResponse>('/api/news?limit=4').catch(() => ({ data: { articles: [] } })),
         ]);
         setMatches(mRes.data);
         setTopUsers(lbRes.data.entries || []);
+        setLatestNews(newsRes.data.articles || []);
       } catch (err) {
         setError(extractErrorMessage(err, 'Unable to load matches.'));
       } finally {
@@ -517,6 +523,60 @@ export const HomePage: React.FC = () => {
               </Stack>
             </Paper>
 
+            {/* Latest Cricket News Widget */}
+            <Paper variant="outlined" sx={{ borderRadius: 3.5, overflow: 'hidden' }}>
+              <Box sx={{ px: 2.25, py: 1.6, bgcolor: BRAND_COLORS.navy, color: '#FFF' }}>
+                <Stack direction="row" justifyContent="space-between" alignItems="center">
+                  <Stack direction="row" spacing={1} alignItems="center">
+                    <Newspaper size={16} color="#5EEAD4" />
+                    <Typography variant="subtitle2" fontWeight={700}>Latest Cricket News</Typography>
+                  </Stack>
+                  <Button
+                    component={RouterLink}
+                    to="/news"
+                    size="small"
+                    sx={{ color: '#5EEAD4', fontSize: '0.72rem', p: 0, minWidth: 0 }}
+                  >
+                    All News
+                  </Button>
+                </Stack>
+              </Box>
+              <Stack divider={<Divider />} sx={{ p: 1.5 }}>
+                {latestNews.length === 0 ? (
+                  <Typography variant="caption" color="text.secondary" sx={{ p: 1.5, textAlign: 'center' }}>
+                    Fresh sports headlines loading...
+                  </Typography>
+                ) : (
+                  latestNews.map((art) => (
+                    <Box
+                      key={art.id}
+                      onClick={() => setActiveNews(art)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') setActiveNews(art);
+                      }}
+                      sx={{
+                        py: 1.15,
+                        px: 0.75,
+                        cursor: 'pointer',
+                        borderRadius: '8px',
+                        transition: 'background-color 0.15s ease',
+                        '&:hover': { bgcolor: '#F3F6FA' },
+                      }}
+                    >
+                      <Typography variant="body2" fontWeight={700} sx={{ lineHeight: 1.3, mb: 0.35 }}>
+                        {art.title}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.67rem' }}>
+                        {art.source} • {formatRelativeTime(art.publishedAt)}
+                      </Typography>
+                    </Box>
+                  ))
+                )}
+              </Stack>
+            </Paper>
+
             {/* AI Cricket Analyst Promo Card */}
             <Paper
               sx={{
@@ -582,6 +642,9 @@ export const HomePage: React.FC = () => {
           </Stack>
         </Grid2>
       </Grid2>
+
+      {/* Brief News Reader Modal */}
+      <NewsBriefDialog article={activeNews} onClose={() => setActiveNews(null)} />
     </Stack>
   );
 };

@@ -21,6 +21,7 @@
 - [x] Phase 12: Broadcast UI/UX Redesign (horizontal LiveScoreTicker strip, stadium-grid hero cards, upgraded MatchCard with accent ribbons & tabular scores, HomePage portal with filters & Top Predictors sidebar, MatchCentre live on-field striker/bowler stat cards & End-of-Over summary banners, Olympic-style tiered Leaderboard podium)
 - [x] Phase 13: Full Cricbuzz Feature Parity (Toss winner/decision display & Admin controls, side-by-side Batters `*`/Bowler stats panel, Declare Wicket dialog with all dismissal types + fielder + run-out non-striker, Squads/Playing XI tab with CricAPI `match_squad` sync, Info tab with upcoming countdown, Overs breakdown tab, smart default tab per match status)
 - [x] Phase 14: Cinematic Landing Page & Navigation Polish (full-width hero carousel with 3 custom photorealistic cricket images, Open Match Centre CTA, auth-aware Login/Sign Up navbar & hero buttons, footer & ticker scoped properly, CricketData `match_info` + real `hitsUsed` quota tracking)
+- [x] Phase 15: Real-Time Sports News Section & Brief Reader (live ESPNcricinfo + BBC Sport Cricket/Football/Tennis/Top Stories RSS feeds cached in MongoDB, `NewsPage`, `NewsBriefDialog` with cached Groq AI brief summaries & key takeaways, HomePage Latest News widget; upgraded Groq model to `openai/gpt-oss-20b` with reasoning headroom)
 
 ## Issues Found & Fixed During QA
 1. `email-validator` rejected `.local` seed email addresses -> migrated all default emails to `.com`.

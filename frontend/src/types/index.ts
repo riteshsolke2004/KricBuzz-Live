@@ -300,3 +300,26 @@ export interface AIAskResponse {
   grounded: boolean;
   notice: string | null;
 }
+
+export interface NewsArticle {
+  id: string;
+  title: string;
+  summary: string;
+  link: string;
+  imageUrl: string | null;
+  source: string;
+  category: 'CRICKET' | 'FOOTBALL' | 'TENNIS' | 'SPORTS' | string;
+  publishedAt: string;
+  readTimeMinutes: number;
+  fetchedAt?: string | null;
+  brief?: string | null;
+  briefSource?: string | null;
+}
+
+export interface NewsListResponse {
+  articles: NewsArticle[];
+  count: number;
+  newCount?: number;
+  sources: string[];
+  lastFetchedAt: string | null;
+}

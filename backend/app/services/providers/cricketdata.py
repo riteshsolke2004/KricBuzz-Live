@@ -126,6 +126,204 @@ def _parse_toss(
     return winner, decision
 
 
+def _split_cricscore_team(raw_team: str) -> Tuple[str, str]:
+    """Parse 'India [IND]' -> ('India', 'IND'), or 'Mumbai Royals' -> ('Mumbai Royals', 'MR')."""
+    txt = (raw_team or "").strip()
+    m = re.match(r"^(.*?)\s*\[([^\]]+)\]\s*$", txt)
+    if m:
+        name = m.group(1).strip()
+        short = re.sub(r"[^A-Za-z0-9]", "", m.group(2)).upper()[:5]
+        return name, short or name[:3].upper()
+    parts = [p for p in txt.split() if p]
+    if len(parts) >= 2:
+        short = "".join(p[0] for p in parts[:3]).upper()
+    else:
+        short = txt[:3].upper()
+    return txt or "Team", short or "TM"
+
+
+def _parse_cricscore_score(score_str: Optional[str]) -> Optional[Dict[str, Any]]:
+    """Parse '215/3 (33)' or '185/4 (29.3)' or '142 (19.5)' -> dict."""
+    s = (score_str or "").strip()
+    if not s:
+        return None
+    m = re.match(r"^(\d+)(?:/(\d+))?(?:\s*\(([\d.]+)\))?", s)
+    if not m:
+        return None
+    runs = int(m.group(1))
+    wickets = int(m.group(2)) if m.group(2) is not None else 10
+    overs_raw = m.group(3) or "0"
+    legal_balls = _overs_str_to_legal_balls(overs_raw)
+    overs_str = f"{legal_balls // 6}.{legal_balls % 6}"
+    return {
+        "runs": runs,
+        "wickets": wickets,
+        "overs": overs_str,
+        "legalBalls": legal_balls,
+        "runRate": calc_run_rate(runs, legal_balls),
+    }
+
+
+def _parse_toss_from_status(status_text: str, team_a_name: str, team_b_name: str) -> Tuple[Optional[str], Optional[str]]:
+    """Extract toss from CricScore status like 'Chhattisgarh opt to bowl' or 'India won the toss and elected to bat'."""
+    st = (status_text or "").strip()
+    m = re.match(r"^(.+?)\s+(?:opt(?:ed)?|elected|chose)\s+to\s+(bat|bowl|field)", st, flags=re.IGNORECASE)
+    if not m:
+        return None, None
+    raw_winner = m.group(1).strip()
+    raw_choice = m.group(2).strip().lower()
+    winner = _canonical_team_name(raw_winner, team_a_name, team_b_name)
+    decision = "FIELD" if raw_choice in ("bowl", "field") else "BAT"
+    return winner, decision
+
+
+def normalize_cricapi_cricscore(raw: Dict[str, Any]) -> Dict[str, Any]:
+    """Convert one item from `/cricScore` into CricketLive match document fields."""
+    ext_id = str(raw.get("id") or "").strip()
+    t1_name, t1_short = _split_cricscore_team(raw.get("t1", ""))
+    t2_name, t2_short = _split_cricscore_team(raw.get("t2", ""))
+
+    team_a = {
+        "name": t1_name,
+        "shortName": t1_short,
+        "color": _team_color(t1_short, "#1E6BFF"),
+        "img": raw.get("t1img") or None,
+        "players": [],
+    }
+    team_b = {
+        "name": t2_name,
+        "shortName": t2_short,
+        "color": _team_color(t2_short, "#009270"),
+        "img": raw.get("t2img") or None,
+        "players": [],
+    }
+
+    match_format, total_overs = _map_format(raw.get("matchType"))
+    ms = (raw.get("ms") or "").strip().lower()
+    if ms == "result":
+        status = "COMPLETED"
+    elif ms == "live":
+        status = "LIVE"
+    else:
+        status = "UPCOMING"
+
+    raw_dt = raw.get("dateTimeGMT")
+    scheduled_at = datetime.now(timezone.utc)
+    if raw_dt:
+        try:
+            iso = str(raw_dt).replace("Z", "+00:00")
+            parsed = datetime.fromisoformat(iso)
+            scheduled_at = parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+        except Exception:
+            scheduled_at = datetime.now(timezone.utc)
+
+    t1_score = _parse_cricscore_score(raw.get("t1s"))
+    t2_score = _parse_cricscore_score(raw.get("t2s"))
+
+    innings_summary: Dict[str, Dict[str, Any]] = {}
+    innings_order: List[Tuple[str, Dict[str, Any]]] = []
+    if t1_score:
+        innings_order.append((t1_name, t1_score))
+    if t2_score:
+        innings_order.append((t2_name, t2_score))
+
+    for idx, (b_team, sc) in enumerate(innings_order[:2], start=1):
+        innings_summary[str(idx)] = {
+            "battingTeam": b_team,
+            "runs": sc["runs"],
+            "wickets": sc["wickets"],
+            "overs": sc["overs"],
+            "legalBalls": sc["legalBalls"],
+            "runRate": sc["runRate"],
+        }
+
+    current_innings = 2 if "2" in innings_summary else 1
+    active = innings_summary.get(str(current_innings))
+    inn1 = innings_summary.get("1")
+    target = (inn1["runs"] + 1) if (current_innings == 2 and inn1) else None
+
+    if active:
+        bat_team = active["battingTeam"]
+        bowl_team = t2_name if bat_team == t1_name else t1_name
+        runs_req = max(0, target - active["runs"]) if target is not None else None
+        balls_rem = max(0, total_overs * 6 - active["legalBalls"]) if target is not None else None
+        rrr = round((runs_req * 6.0) / balls_rem, 2) if (runs_req and balls_rem) else (0.0 if target is not None else None)
+        current_score = {
+            "runs": active["runs"],
+            "wickets": active["wickets"],
+            "legalBalls": active["legalBalls"],
+            "overs": active["overs"],
+            "runRate": active["runRate"],
+            "requiredRunRate": rrr,
+            "runsRequired": runs_req,
+            "ballsRemaining": balls_rem,
+            "target": target,
+            "currentOverNumber": (active["legalBalls"] // 6) + 1,
+            "lastOverCompleted": active["legalBalls"] > 0 and active["legalBalls"] % 6 == 0,
+        }
+    else:
+        bat_team = t1_name
+        bowl_team = t2_name
+        current_score = {
+            "runs": 0,
+            "wickets": 0,
+            "legalBalls": 0,
+            "overs": "0.0",
+            "runRate": 0.0,
+            "requiredRunRate": None,
+            "target": None,
+            "currentOverNumber": 1,
+            "lastOverCompleted": False,
+        }
+
+    series = (raw.get("series") or "").strip()
+    title = f"{t1_name} vs {t2_name}" + (f", {series}" if series else "")
+    status_text = (raw.get("status") or "").strip()
+
+    toss_winner, toss_decision = _parse_toss_from_status(status_text, t1_name, t2_name)
+    winner = None
+    if status == "COMPLETED" and status_text:
+        for t_name in (t1_name, t2_name):
+            if f"{t_name.lower()} won" in status_text.lower():
+                winner = t_name
+                break
+
+    return {
+        "externalMatchId": ext_id,
+        "title": title,
+        "teamA": team_a,
+        "teamB": team_b,
+        "venue": series or "Official Venue (sync Info for venue)",
+        "matchFormat": match_format,
+        "totalOvers": total_overs,
+        "scheduledAt": scheduled_at,
+        "status": status,
+        "statusText": status_text,
+        "currentInnings": current_innings,
+        "battingTeam": bat_team,
+        "bowlingTeam": bowl_team,
+        "tossWinner": toss_winner,
+        "tossDecision": toss_decision,
+        "tossText": format_toss_text(toss_winner, toss_decision),
+        "target": target,
+        "result": status_text if status == "COMPLETED" else None,
+        "winner": winner,
+        "currentScore": current_score,
+        "inningsSummary": {
+            k: {
+                "battingTeam": v["battingTeam"],
+                "runs": v["runs"],
+                "wickets": v["wickets"],
+                "overs": v["overs"],
+                "runRate": v["runRate"],
+            }
+            for k, v in innings_summary.items()
+        },
+        "dataSource": "LIVE_API",
+        "isSimulated": False,
+    }
+
+
 def normalize_cricapi_match(raw: Dict[str, Any]) -> Dict[str, Any]:
     """Convert one item from `/currentMatches` into CricketLive match document fields."""
     ext_id = str(raw.get("id") or "").strip()
@@ -542,6 +740,10 @@ class CricketDataProvider:
 
         await _record_quota_result(db, usage_id, info=info, error=None)
         return payload
+
+    async def fetch_cricscore(self, db: AsyncIOMotorDatabase) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+        payload = await self._request(db, "cricScore")
+        return payload.get("data") or [], payload.get("info") or {}
 
     async def fetch_current_matches(self, db: AsyncIOMotorDatabase, offset: int = 0) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
         payload = await self._request(db, "currentMatches", {"offset": offset})

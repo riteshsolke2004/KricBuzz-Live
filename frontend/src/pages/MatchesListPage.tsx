@@ -30,11 +30,24 @@ export const MatchesListPage: React.FC<{
   useEffect(() => {
     setLoading(true);
     setError(null);
-    api
-      .get<MatchSummary[]>(`/api/matches/${mode}`)
-      .then(({ data }) => setMatches(data))
-      .catch((err) => setError(extractErrorMessage(err, 'Failed to fetch matches.')))
-      .finally(() => setLoading(false));
+    const fetchList = (showLoader = false) => {
+      if (showLoader) setLoading(true);
+      api
+        .get<MatchSummary[]>(`/api/matches/${mode}`)
+        .then(({ data }) => setMatches(data))
+        .catch((err) => {
+          if (showLoader) setError(extractErrorMessage(err, 'Failed to fetch matches.'));
+        })
+        .finally(() => {
+          if (showLoader) setLoading(false);
+        });
+    };
+    fetchList(true);
+    // Quietly refresh Live list from MongoDB every 30s (0 external API hits!)
+    if (mode === 'live') {
+      const timer = window.setInterval(() => fetchList(false), 30000);
+      return () => window.clearInterval(timer);
+    }
   }, [mode]);
 
   const filtered = matches.filter((m) => {

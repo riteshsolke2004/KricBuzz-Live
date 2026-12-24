@@ -75,3 +75,8 @@ async def ensure_indexes(db: AsyncIOMotorDatabase) -> None:
         ),
         IndexModel([("matchId", ASCENDING), ("sequenceNumber", DESCENDING)], name="idx_commentary_match_seq_desc"),
     ])
+
+    await db.news.create_indexes([
+        IndexModel([("publishedAt", DESCENDING)], name="idx_news_published"),
+        IndexModel([("category", ASCENDING), ("publishedAt", DESCENDING)], name="idx_news_category_published"),
+    ])

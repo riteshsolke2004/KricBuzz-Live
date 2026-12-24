@@ -7,17 +7,19 @@ from fastapi import FastAPI, Query, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api import ai, auth, chat, live_feed, matches, predictions, simulator
+from app.api import ai, auth, chat, live_feed, matches, news, predictions, simulator
 from app.core.config import get_settings
 from app.core.security import decode_access_token
 from app.database.mongodb import get_database, mongo
 from app.services.live_sync_service import run_live_sync_loop
+from app.services.news_service import run_news_sync_loop
 from app.services.match_service import (
     build_and_sync_scorecard,
     get_match_balls,
     serialize_ball,
 )
 from app.websocket.manager import ws_manager
+from app.websocket.news_hub import news_ws_hub
 
 logging.basicConfig(
     level=logging.INFO,
@@ -33,9 +35,15 @@ async def lifespan(_app: FastAPI):
     sync_task: Optional[asyncio.Task] = None
     if s.cricketdata_sync_enabled and s.has_cricketdata and s.data_source in ("live", "hybrid"):
         sync_task = asyncio.create_task(run_live_sync_loop(mongo.get_db()))
+    news_task = asyncio.create_task(run_news_sync_loop(mongo.get_db()))
     try:
         yield
     finally:
+        news_task.cancel()
+        try:
+            await news_task
+        except asyncio.CancelledError:
+            pass
         if sync_task is not None:
             sync_task.cancel()
             try:
@@ -84,6 +92,7 @@ app.include_router(live_feed.router)
 app.include_router(predictions.router)
 app.include_router(chat.router)
 app.include_router(ai.router)
+app.include_router(news.router)
 
 
 @app.get("/health", tags=["Health"])
@@ -101,6 +110,22 @@ async def health_check():
         "wsConnections": await ws_manager.active_connections_count(),
         "dataSource": "simulated",
     }
+
+
+@app.websocket("/ws/news")
+async def news_websocket(websocket: WebSocket):
+    """Real-time cricket news push stream — notifies connected clients whenever new stories arrive."""
+    await news_ws_hub.connect(websocket)
+    try:
+        await websocket.send_json({"type": "connected", "channel": "cricket_news"})
+        while True:
+            msg = await websocket.receive_json()
+            if (msg or {}).get("type") == "ping":
+                await websocket.send_json({"type": "pong"})
+    except Exception:
+        pass
+    finally:
+        await news_ws_hub.disconnect(websocket)
 
 
 @app.websocket("/ws")
