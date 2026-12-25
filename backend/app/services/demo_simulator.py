@@ -13,12 +13,16 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import random
-from datetime import datetime, timezone
+import socket
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List
+from uuid import uuid4
 
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError
 
 from app.api.simulator import execute_delivery
 from app.core.config import get_settings
@@ -282,57 +286,122 @@ async def _start_next_demo_cycle(db: AsyncIOMotorDatabase, match_doc: Dict[str, 
     logger.info("Demo match '%s' started cycle #%d (seq preserved).", DEMO_MATCH_ID, next_cycle)
 
 
-async def run_demo_simulator_loop(db: AsyncIOMotorDatabase) -> None:
-    """Continuously simulate deliveries on match `_id = "demo"` forever."""
-    settings = get_settings()
-    interval = max(0.5, min(float(settings.demo_ball_interval_seconds), 2.5))
-    await ensure_demo_match(db)
-    logger.info("Always-live demo simulator started (matchId='%s', interval=%.2fs).", DEMO_MATCH_ID, interval)
+DEMO_LEADER_LOCK_ID = "demo_simulator_leader"
+DEMO_LEASE_SECONDS = 12
 
+
+async def try_acquire_demo_lease(db: AsyncIOMotorDatabase, owner_id: str) -> bool:
+    """
+    Atomic distributed leader election via MongoDB so even if two API instances
+    (or overlapping Render rolling deploys) run simultaneously against the same DB,
+    ONLY ONE instance drives the `demo` simulator — preventing seq gaps and WS reconnect storms.
+    """
+    now = datetime.now(timezone.utc)
+    lease_until = now + timedelta(seconds=DEMO_LEASE_SECONDS)
+    try:
+        doc = await db.locks.find_one_and_update(
+            {
+                "_id": DEMO_LEADER_LOCK_ID,
+                "$or": [
+                    {"owner": owner_id},
+                    {"leaseUntil": {"$lt": now}},
+                ],
+            },
+            {
+                "$set": {
+                    "owner": owner_id,
+                    "leaseUntil": lease_until,
+                    "updatedAt": now,
+                }
+            },
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+        return bool(doc and doc.get("owner") == owner_id)
+    except DuplicateKeyError:
+        return False
+
+
+async def release_demo_lease(db: AsyncIOMotorDatabase, owner_id: str) -> None:
+    try:
+        await db.locks.delete_one({"_id": DEMO_LEADER_LOCK_ID, "owner": owner_id})
+    except Exception:
+        pass
+
+
+async def run_demo_simulator_loop(db: AsyncIOMotorDatabase) -> None:
+    """Continuously simulate deliveries on match `_id = "demo"` forever (single leader)."""
+    settings = get_settings()
+    interval = max(0.5, min(float(settings.demo_ball_interval_seconds), 3.0))
+    owner_id = f"{socket.gethostname()}:{os.getpid()}:{uuid4().hex[:8]}"
+    await ensure_demo_match(db)
+    logger.info(
+        "Always-live demo simulator started (matchId='%s', interval=%.2fs, owner='%s').",
+        DEMO_MATCH_ID,
+        interval,
+        owner_id,
+    )
+
+    is_leader = False
     rotate_bowler_next = False
     deadline = asyncio.get_running_loop().time()
-    while True:
-        try:
-            clock = asyncio.get_running_loop()
-            deadline = max(clock.time(), deadline + interval)
-            await asyncio.sleep(max(0, deadline - clock.time()))
-            doc = await ensure_demo_match(db)
-            current_innings = int(doc.get("currentInnings", 1))
-            cycle = int(doc.get("demoCycle", 1))
-            bowl_squad = AUSTRALIA_SQUAD if current_innings == 1 else INDIA_SQUAD
-            striker = doc.get("striker") or (INDIA_SQUAD[0] if current_innings == 1 else AUSTRALIA_SQUAD[0])
-            non_striker = doc.get("nonStriker") or (INDIA_SQUAD[1] if current_innings == 1 else AUSTRALIA_SQUAD[1])
-            current_bowler = doc.get("currentBowler") or bowl_squad[-2]
+    try:
+        while True:
+            try:
+                clock = asyncio.get_running_loop()
+                deadline = max(clock.time(), deadline + interval)
+                await asyncio.sleep(max(0, deadline - clock.time()))
 
-            payload = _pick_random_delivery(
-                bowl_squad=bowl_squad,
-                over_completed=rotate_bowler_next,
-                current_bowler=current_bowler,
-                striker=striker,
-                non_striker=non_striker,
-            )
-            result = await execute_delivery(
-                db=db,
-                match_id=DEMO_MATCH_ID,
-                payload=payload,
-                cycle=cycle,
-                generate_summary_on_end=True,
-            )
-            rotate_bowler_next = bool(result.get("overCompleted"))
+                acquired = await try_acquire_demo_lease(db, owner_id)
+                if not acquired:
+                    if is_leader:
+                        logger.info("Demo simulator lost leader lease; standing by.")
+                    is_leader = False
+                    continue
+                if not is_leader:
+                    logger.info("Demo simulator acquired leader lease (owner='%s').", owner_id)
+                    is_leader = True
 
-            if result.get("inningsEnded"):
-                rotate_bowler_next = False
-                inn = result["scorecard"]["innings"][-1]
-                if current_innings == 1:
-                    target = int(inn["runs"]) + 1
-                    logger.info("Demo match cycle #%d innings 1 ended (%s/%s). Target: %d", cycle, inn["runs"], inn["wickets"], target)
-                    await _transition_to_innings_2(db, doc, target)
-                else:
-                    logger.info("Demo match cycle #%d completed (%s/%s). Looping to next cycle.", cycle, inn["runs"], inn["wickets"])
-                    await _start_next_demo_cycle(db, doc)
-        except asyncio.CancelledError:
-            logger.info("Always-live demo simulator stopped.")
-            break
-        except Exception as exc:
-            logger.warning("Demo simulator tick failed: %s", exc)
-            await asyncio.sleep(interval)
+                doc = await ensure_demo_match(db)
+                current_innings = int(doc.get("currentInnings", 1))
+                cycle = int(doc.get("demoCycle", 1))
+                bowl_squad = AUSTRALIA_SQUAD if current_innings == 1 else INDIA_SQUAD
+                striker = doc.get("striker") or (INDIA_SQUAD[0] if current_innings == 1 else AUSTRALIA_SQUAD[0])
+                non_striker = doc.get("nonStriker") or (INDIA_SQUAD[1] if current_innings == 1 else AUSTRALIA_SQUAD[1])
+                current_bowler = doc.get("currentBowler") or bowl_squad[-2]
+
+                payload = _pick_random_delivery(
+                    bowl_squad=bowl_squad,
+                    over_completed=rotate_bowler_next,
+                    current_bowler=current_bowler,
+                    striker=striker,
+                    non_striker=non_striker,
+                )
+                result = await execute_delivery(
+                    db=db,
+                    match_id=DEMO_MATCH_ID,
+                    payload=payload,
+                    cycle=cycle,
+                    generate_summary_on_end=True,
+                )
+                rotate_bowler_next = bool(result.get("overCompleted"))
+
+                if result.get("inningsEnded"):
+                    rotate_bowler_next = False
+                    inn = result["scorecard"]["innings"][-1]
+                    if current_innings == 1:
+                        target = int(inn["runs"]) + 1
+                        logger.info("Demo match cycle #%d innings 1 ended (%s/%s). Target: %d", cycle, inn["runs"], inn["wickets"], target)
+                        await _transition_to_innings_2(db, doc, target)
+                    else:
+                        logger.info("Demo match cycle #%d completed (%s/%s). Looping to next cycle.", cycle, inn["runs"], inn["wickets"])
+                        await _start_next_demo_cycle(db, doc)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("Demo simulator tick failed: %s", exc)
+                await asyncio.sleep(interval)
+    except asyncio.CancelledError:
+        logger.info("Always-live demo simulator stopped.")
+    finally:
+        await release_demo_lease(db, owner_id)

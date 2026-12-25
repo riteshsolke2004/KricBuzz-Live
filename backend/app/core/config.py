@@ -58,7 +58,7 @@ class Settings(BaseSettings):
 
     # Always-live looping Demo Match Simulator (`id = "demo"`)
     demo_simulator_enabled: bool = True
-    demo_ball_interval_seconds: float = 2.5
+    demo_ball_interval_seconds: float = 3.0
 
     # Seed Admin defaults
     seed_admin_email: str = "admin@cricketlive.com"
