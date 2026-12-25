@@ -73,9 +73,15 @@ export function useMatchWebSocket({
     let socket: WebSocket | null = null;
     let reconnectTimer: number | null = null;
     let pingTimer: number | null = null;
+    let statusTimer: number | null = null;
     let attempt = 0;
 
-
+    const clearStatusTimer = () => {
+      if (statusTimer !== null) {
+        window.clearTimeout(statusTimer);
+        statusTimer = null;
+      }
+    };
 
     const connect = () => {
       if (disposed) return;
@@ -83,12 +89,14 @@ export function useMatchWebSocket({
       const params = new URLSearchParams({ matchId, since: String(since) });
       const url = `${getWebSocketBaseUrl()}/ws?${params.toString()}`;
 
-      setStatus(attempt === 0 ? 'CONNECTING' : 'RECONNECTING');
+      if (attempt === 0) {
+        setStatus('CONNECTING');
+      }
       socket = new WebSocket(url);
 
       socket.onopen = () => {
         attempt = 0;
-        setStatus('REPLAYING');
+        clearStatusTimer();
         pingTimer = window.setInterval(() => {
           if (socket && socket.readyState === WebSocket.OPEN) {
             socket.send(JSON.stringify({ type: 'ping' }));
@@ -103,6 +111,12 @@ export function useMatchWebSocket({
           const type = msg?.type;
 
           if (type === 'replay_complete') {
+            clearStatusTimer();
+            const finalSeq = Number(msg.lastSequence || 0);
+            if (finalSeq > lastSeqRef.current) {
+              lastSeqRef.current = finalSeq;
+              setLastSequence(finalSeq);
+            }
             setReplayedCount(Number(msg.replayedCount || 0));
             setStatus('LIVE');
             return;
@@ -163,9 +177,13 @@ export function useMatchWebSocket({
           pingTimer = null;
         }
         if (disposed) return;
-        setStatus('RECONNECTING');
         attempt += 1;
-        const delay = Math.min(10000, 1000 * Math.pow(1.6, attempt));
+        // Debounce badge transition so brief sub-second reconnects don't flicker the UI
+        clearStatusTimer();
+        statusTimer = window.setTimeout(() => {
+          if (!disposed) setStatus('RECONNECTING');
+        }, 1200);
+        const delay = Math.min(10000, attempt === 1 ? 250 : 1000 * Math.pow(1.6, attempt));
         reconnectTimer = window.setTimeout(connect, delay);
       };
 
@@ -178,6 +196,7 @@ export function useMatchWebSocket({
 
     return () => {
       disposed = true;
+      clearStatusTimer();
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       if (pingTimer !== null) window.clearInterval(pingTimer);
       if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) {
