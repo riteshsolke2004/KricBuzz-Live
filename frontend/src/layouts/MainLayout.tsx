@@ -66,7 +66,7 @@ export const MainLayout: React.FC = () => {
     navigate('/');
   };
 
-  const isLanding = location.pathname === '/welcome';
+  const isLanding = location.pathname === '/';
 
   return (
     <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', bgcolor: 'background.default' }}>

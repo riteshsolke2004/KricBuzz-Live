@@ -17,8 +17,8 @@ export const App: React.FC = () => {
     <BrowserRouter>
       <Routes>
         <Route element={<MainLayout />}>
-          <Route path="/" element={<Navigate to="/matches/demo" replace />} />
-          <Route path="/welcome" element={<LandingPage />} />
+          <Route path="/" element={<LandingPage />} />
+          <Route path="/welcome" element={<Navigate to="/" replace />} />
           <Route
             path="/home"
             element={
