@@ -188,6 +188,18 @@ Copy [backend/.env.example](./backend/.env.example) → `backend/.env` *(never c
 | `VITE_API_BASE_URL` | Frontend | Production API URL (e.g. `https://kricbuzz-live-2.onrender.com`) |
 | `VITE_WS_BASE_URL` | Frontend | Production WS URL (e.g. `wss://kricbuzz-live-2.onrender.com`) |
 
+### Seed Demo Accounts (`scripts/seed.py`)
+Run `.\.venv\Scripts\python.exe scripts\seed.py` (from `backend/`) to populate these demo accounts for local testing:
+
+| Role | Username | Email | Password |
+| :---: | :--- | :--- | :--- |
+| **ADMIN** | `admin` | `admin@cricketlive.com` | `Admin@Cricket2026` |
+| **FAN** | `cricket_guru` | `rohit.fan@cricketlive.com` | `Fan@12345` |
+| **FAN** | `spin_wizard` | `priya.fan@cricketlive.com` | `Fan@12345` |
+| **FAN** | `yorker_king` | `dev.fan@cricketlive.com` | `Fan@12345` |
+
+> ⚠️ Change `SEED_ADMIN_PASSWORD` / `JWT_SECRET_KEY` and remove or rotate seed passwords before exposing any production deployment.
+
 ### Promoting an Admin Account
 Public signups always receive the `fan` role. To grant admin access to a registered email:
 ```powershell
@@ -195,6 +207,22 @@ cd backend
 .\.venv\Scripts\python.exe -m scripts.promote_admin you@example.com
 ```
 *(In Docker: `docker compose exec app python -m scripts.promote_admin you@example.com`.)*
+
+---
+
+## ⚡ Redis Integration (Multi-Instance Scaling)
+
+Redis is wired into **two core layers** and activates automatically whenever `REDIS_URL` is configured:
+
+1. **WebSocket Pub/Sub Bridge ([`redis_bridge.py`](./backend/app/websocket/redis_bridge.py)):**
+   - Publishes match events to channel `krikbuzz:match_events` with a per-instance `origin` ID so multiple FastAPI instances fan out every ball to all connected viewers without echoing duplicates back to the sender.
+2. **Distributed Chat Rate Limiter ([`rate_limiter.py`](./backend/app/services/rate_limiter.py)):**
+   - Uses atomic Redis sorted-set pipelines (`ZREMRANGEBYSCORE`, `ZCARD`, `ZADD`, `PEXPIRE`) so every API replica enforces the same **5 messages / 10s** limit per user.
+   - Falls back automatically to the in-memory sliding window if `REDIS_URL` is empty or Redis temporarily drops.
+
+Check live status at `GET /health` (`"redisPubSub": true`, `"redisRateLimiter": true`).
+- **Docker Compose:** Redis (`redis:7-alpine`) starts automatically with `docker compose up --build -d`.
+- **Render / Cloud:** Create a free Redis database on [Upstash](https://upstash.com/) and paste its `rediss://...` connection string into **`REDIS_URL`**.
 
 ---
 

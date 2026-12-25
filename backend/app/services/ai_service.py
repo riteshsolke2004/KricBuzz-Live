@@ -22,13 +22,40 @@ logger = logging.getLogger("cricketlive.ai")
 # Local safety/abuse policy used alongside or when external AI moderation is unavailable.
 # Never silently bypasses moderation.
 BLOCKED_PATTERNS = [
-    r"\b(fuck|fucking|shit|bitch|asshole|bastard|dickhead|motherfucker|cunt)\b",
-    r"\b(idiot|moron|retard|loser\s+go\s+die|kill\s+yourself|kys)\b",
-    r"\b(scam\s+link|free\s+crypto|buy\s+followers|click\s+here\s+http)\b",
-    r"\b(match\s+fixing\s+guaranteed|fixed\s+tip\s+whatsapp)\b",
-    r"(n[i1]gg[ae]r|f[a@]gg[o0]t|ch[i1]nk)",
+    # Explicit English profanity & insults (word-bounded to avoid false positives)
+    r"\b(fuck\w*|shit\w*|bitch\w*|asshole\w*|bastard\w*|dickhead\w*|motherfuck\w*|cunt\w*|dumbass\w*|stfu|wtf|bullshit)\b",
+    # Threats, self-harm & direct harassment
+    r"\b(idiot\w*|moron\w*|retard\w*|kill\s+yourself|kys|go\s+die|die\s+loser|i\s+will\s+kill\s+you|hurt\s+yourself|you\s+suck|loser\w*|trash\s+human)\b",
+    # Common Hinglish / Indian fan-chat profanity
+    r"\b(chutiya\w*|madarchod\w*|bhenchod\w*|bhosdik\w*|harami\w*|gandu\w*|laude\w*|randi\w*|kutta|kamina)\b",
+    # Scams, betting tips & phishing spam
+    r"\b(scam\s+link|free\s+crypto|free\s+money|buy\s+followers|click\s+here\s+http|match\s+fixing\s+guaranteed|fixed\s+tip\w*|telegram\s+tip\w*|whatsapp\s+tip\w*)\b",
+    # Slurs (including basic leetspeak variants)
+    r"(n[i1]gg[ae]r|f[a@]gg[o0]t|ch[i1]nk|r[e3]t[a@]rd)",
 ]
 _COMPILED_BLOCK_RE = [re.compile(p, re.IGNORECASE) for p in BLOCKED_PATTERNS]
+
+_LEET_MAP = str.maketrans({
+    "@": "a",
+    "4": "a",
+    "!": "i",
+    "1": "i",
+    "3": "e",
+    "0": "o",
+    "$": "s",
+    "5": "s",
+    "*": "u",
+    "7": "t",
+})
+
+
+def _normalize_for_moderation(text: str) -> str:
+    """Normalize leetspeak, zero-width chars, and spaced-out profanity (e.g. 'f u c k')."""
+    cleaned = re.sub(r"[\u200b-\u200f\ufeff]", "", text)
+    leeted = cleaned.translate(_LEET_MAP)
+    # Collapse single-letter spaced tricks like "f u c k" or "s.h.i.t"
+    deobf = re.sub(r"\b(?:[a-zA-Z][\s._\-]+){2,}[a-zA-Z]\b", lambda m: re.sub(r"[\s._\-]+", "", m.group(0)), leeted)
+    return deobf
 
 
 def _pick_provider() -> Optional[str]:
@@ -352,8 +379,10 @@ def _local_moderate(message: str) -> Tuple[bool, str]:
     if re.search(r"(.)\1{11,}", text):
         return False, "Message rejected as repetitive spam."
 
+    # Check both original and de-obfuscated text (catches f*ck, sh!t, f u c k, etc.)
+    normalized = _normalize_for_moderation(text)
     for pattern in _COMPILED_BLOCK_RE:
-        if pattern.search(text):
+        if pattern.search(text) or pattern.search(normalized):
             return False, "Message violates community guidelines (abusive or disallowed content)."
 
     return True, "Approved"

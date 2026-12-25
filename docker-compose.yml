@@ -5,6 +5,8 @@ services:
     depends_on:
       mongodb:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
       MONGODB_URI: mongodb://mongodb:27017
       MONGODB_DB: krikbuzz_live
@@ -14,7 +16,7 @@ services:
       GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-20b}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.0-flash}
-      REDIS_URL: ${REDIS_URL:-}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
     ports:
       - "127.0.0.1:8011:8000"
 
@@ -36,8 +38,14 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:6379:6379"
-    profiles:
-      - with-redis
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
 volumes:
   mongodb_data:
+  redis_data:

@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api import ai, auth, chat, live_feed, matches, news, predictions, simulator
+from app.api.chat import chat_rate_limiter
 from app.core.config import get_settings
 from app.core.security import decode_access_token
 from app.database.mongodb import get_database, mongo
@@ -37,6 +38,7 @@ async def lifespan(_app: FastAPI):
         raise RuntimeError("Set a unique JWT_SECRET_KEY of at least 32 characters.")
     await mongo.connect()
     await ws_manager.attach_redis_bridge(s.redis_url)
+    await chat_rate_limiter.attach_redis(s.redis_url)
     sync_task: Optional[asyncio.Task] = None
     demo_task: Optional[asyncio.Task] = None
     if s.cricketdata_sync_enabled and s.has_cricketdata and s.data_source in ("live", "hybrid"):
@@ -55,6 +57,7 @@ async def lifespan(_app: FastAPI):
                     await task
                 except asyncio.CancelledError:
                     pass
+        await chat_rate_limiter.detach_redis()
         await ws_manager.detach_redis_bridge()
         await mongo.close()
 
@@ -122,6 +125,7 @@ async def health_check():
         "database": "connected" if db_ok else "disconnected",
         "wsConnections": await ws_manager.active_connections_count(),
         "redisPubSub": ws_manager.redis_enabled,
+        "redisRateLimiter": chat_rate_limiter.redis_enabled,
         "dataSource": "simulated",
     }
 
