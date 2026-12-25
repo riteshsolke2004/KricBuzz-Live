@@ -4,41 +4,26 @@
 
 **A Real-Time Cricket Match Centre with Sequence-Safe WebSockets, Over Predictions, Moderated Fan Chat & Grounded AI**
 
-[![Live Frontend](https://img.shields.io/badge/Frontend-Vercel%20Live-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://kric-buzz-live-im59.vercel.app)
-[![Live Backend](https://img.shields.io/badge/Backend-Render%20Live-46E3B7?style=for-the-badge&logo=render&logoColor=0A1628)](https://kricbuzz-live-2.onrender.com/api/health)
-[![API Docs](https://img.shields.io/badge/Swagger-API%20Docs-009270?style=for-the-badge&logo=fastapi&logoColor=white)](https://kricbuzz-live-2.onrender.com/docs)
-[![GitHub Repo](https://img.shields.io/badge/GitHub-Source%20Code-181717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/riteshsolke2004/KricBuzz-Live)
-
-<br />
-
-![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)
-![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?style=flat-square&logo=typescript&logoColor=white)
-![MUI](https://img.shields.io/badge/Material%20UI-v6-007FFF?style=flat-square&logo=mui&logoColor=white)
-![FastAPI](https://img.shields.io/badge/FastAPI-Python%203.11-009688?style=flat-square&logo=fastapi&logoColor=white)
-![MongoDB](https://img.shields.io/badge/MongoDB-Atlas%20%2F%208.x-47A248?style=flat-square&logo=mongodb&logoColor=white)
-![WebSockets](https://img.shields.io/badge/WebSockets-Native%20Replay-FF6B35?style=flat-square)
-![Redis](https://img.shields.io/badge/Redis-Optional%20Pub%2FSub-DC382D?style=flat-square&logo=redis&logoColor=white)
-![AI](https://img.shields.io/badge/AI-Groq%20%7C%20Gemini-8A2BE2?style=flat-square)
 
 </div>
 
 ---
 
-## Project Overview
+## 🏏 Project Overview
 
 **Krikbuzz Live** is a full-stack, real-time cricket engagement platform that combines a broadcast-style match centre, interactive over predictions, moderated fan conversations, and a match-aware AI assistant in a single application.
 
 Unlike a conventional score viewer, the platform treats live cricket as an event-driven system. Deliveries are persisted and sequenced before being distributed to connected clients, allowing viewers to recover missed updates after reconnecting. The application also provides an always-running simulated match so its core workflows can be evaluated without relying on an external live fixture.
 
-## Table of Contents
+## 📑 Table of Contents
 
-- [Problem Statement](#problem-statement)
-- [Proposed Solution](#proposed-solution)
+- [Problem Statement](#-problem-statement)
+- [Proposed Solution](#-proposed-solution)
 - [Live Links](#-live-links)
 - [Key Features](#-key-features)
-- [Technology Stack](#technology-stack)
+- [Technology Stack](#-technology-stack)
 - [System Architecture](#-system-architecture)
-- [Core Engineering Workflows](#core-engineering-workflows)
+- [Core Engineering Workflows](#-core-engineering-workflows)
 - [Project Structure](#-project-structure)
 - [Quick Start](#-quick-start-local-development)
 - [Environment Variables](#-environment-variables)
@@ -46,15 +31,18 @@ Unlike a conventional score viewer, the platform treats live cricket as an event
 - [API Contract](#-api--evaluation-contract)
 - [Testing & Verification](#-testing--verification)
 - [Production Deployment](#-production-deployment-stack)
-- [Limitations & Roadmap](#limitations--roadmap)
+- [Evaluation Walkthrough](#-evaluation-walkthrough)
+- [Limitations & Roadmap](#-limitations--roadmap)
+- [Security & Responsible Deployment](#-security--responsible-deployment)
+- [Author](#-author)
 
-## Problem Statement
+## 🎯 Problem Statement
 
 Building a live cricket platform involves more than displaying a periodically refreshed score. Thousands of viewers may consume the same rapidly changing match state, while network interruptions, concurrent interactions, and unreliable external services introduce consistency and availability challenges.
 
 The objective of this project is to build an interactive cricket match centre that delivers ordered ball-by-ball updates, supports reliable reconnection, enables fair fan predictions, provides safe community interaction, and answers match-related questions using available match data rather than fabricated statistics.
 
-### Problems Addressed
+### 🔍 Problems Addressed
 
 | Engineering challenge | Why it matters | Implemented approach |
 | --- | --- | --- |
@@ -67,11 +55,11 @@ The objective of this project is to build an interactive cricket match centre th
 | Multi-instance communication | Clients connected to different API replicas need shared events. | Optional Redis Pub/Sub and distributed rate limiting. |
 | Unauthorized match manipulation | Ordinary fans must not be able to change official application state. | Server-side role-based access control. |
 
-## Proposed Solution
+## 💡 Proposed Solution
 
 The solution separates the React presentation layer, FastAPI application services, MongoDB persistence, WebSocket delivery, and optional external integrations. REST endpoints provide initial match state and historical data, while WebSockets deliver incremental updates. Prediction scoring and administration remain server-controlled; AI enrichment runs outside the critical scoring path.
 
-### User Roles
+### 👥 User Roles
 
 | Capability | Visitor | Fan | Admin |
 | --- | :---: | :---: | :---: |
@@ -131,26 +119,34 @@ The solution separates the React presentation layer, FastAPI application service
 
 ---
 
-## Technology Stack
+## 🛠️ Technology Stack
+
+<div align="center">
+
+### Built with
+
+<img src="https://skillicons.dev/icons?i=react,ts,vite,materialui,py,fastapi,mongodb,redis,docker,vercel,github&perline=11" alt="React, TypeScript, Vite, Material UI, Python, FastAPI, MongoDB, Redis, Docker, Vercel and GitHub" />
+
+</div>
 
 | Layer | Technology | Responsibility |
 | --- | --- | --- |
-| Frontend | React 19, TypeScript 5.8 | Component-based, typed user interface |
-| Build tooling | Vite | Development server and production bundling |
-| UI | Material UI v6 | Responsive broadcast-style interface |
-| Visualization | Recharts | Manhattan and worm charts |
-| Navigation / HTTP | React Router, Axios | Client routing and REST communication |
-| Backend | Python 3.11, FastAPI, Uvicorn | Async REST and WebSocket services |
-| Validation | Pydantic v2 | Request and response contracts |
-| Persistence | MongoDB / Atlas, Motor | Asynchronous document storage |
-| Real-time transport | Native WebSockets | Live events and reconnect replay |
-| Distributed services | Redis (optional) | Cross-instance fan-out and rate limiting |
-| Authentication | JWT, bcrypt | Token authentication and password hashing |
-| AI | Groq / Google Gemini | Grounded QA, commentary and moderation |
+| Frontend | ![React](https://img.shields.io/badge/React-61DAFB?style=flat-square&logo=react&logoColor=black) ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white) <br> React 19, TypeScript 5.8 | Component-based, typed user interface |
+| Build tooling | ![Vite](https://img.shields.io/badge/Vite-646CFF?style=flat-square&logo=vite&logoColor=white) <br> Vite | Development server and production bundling |
+| UI | ![Material UI](https://img.shields.io/badge/Material%20UI-007FFF?style=flat-square&logo=mui&logoColor=white) <br> Material UI v6 | Responsive broadcast-style interface |
+| Visualization | ![Recharts](https://img.shields.io/badge/Recharts-22B5BF?style=flat-square) <br> Recharts | Manhattan and worm charts |
+| Navigation / HTTP | ![React Router](https://img.shields.io/badge/React%20Router-CA4245?style=flat-square&logo=reactrouter&logoColor=white) ![Axios](https://img.shields.io/badge/Axios-5A29E4?style=flat-square&logo=axios&logoColor=white) <br> React Router, Axios | Client routing and REST communication |
+| Backend | ![Python](https://img.shields.io/badge/Python-3776AB?style=flat-square&logo=python&logoColor=white) ![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white) ![Uvicorn](https://img.shields.io/badge/Uvicorn-34495E?style=flat-square) <br> Python 3.11, FastAPI, Uvicorn | Async REST and WebSocket services |
+| Validation | ![Pydantic](https://img.shields.io/badge/Pydantic-E92063?style=flat-square&logo=pydantic&logoColor=white) <br> Pydantic v2 | Request and response contracts |
+| Persistence | ![MongoDB](https://img.shields.io/badge/MongoDB-47A248?style=flat-square&logo=mongodb&logoColor=white) ![Motor](https://img.shields.io/badge/Motor-47A248?style=flat-square) <br> MongoDB / Atlas, Motor | Asynchronous document storage |
+| Real-time transport | ![WebSockets](https://img.shields.io/badge/WebSockets-FF6B35?style=flat-square) <br> Native WebSockets | Live events and reconnect replay |
+| Distributed services | ![Redis](https://img.shields.io/badge/Redis-DC382D?style=flat-square&logo=redis&logoColor=white) <br> Redis (optional) | Cross-instance fan-out and rate limiting |
+| Authentication | ![JWT](https://img.shields.io/badge/JWT-000000?style=flat-square&logo=jsonwebtokens&logoColor=white) ![bcrypt](https://img.shields.io/badge/bcrypt-555555?style=flat-square) <br> JWT, bcrypt | Token authentication and password hashing |
+| AI | ![Groq](https://img.shields.io/badge/Groq-F55036?style=flat-square) ![Google Gemini](https://img.shields.io/badge/Google%20Gemini-4285F4?style=flat-square&logo=googlegemini&logoColor=white) <br> Groq / Google Gemini | Grounded QA, commentary and moderation |
 | External data | CricketData.org, RSS | Optional live fixtures and cricket news |
 | Browser capabilities | Service Worker, Web Speech, Notification API | Offline scorecards, voice input and wicket alerts |
-| Testing | pytest, WebSocket test clients | Unit, integration and contract checks |
-| Infrastructure | Docker, Docker Compose, Vercel, Render | Packaging and deployment |
+| Testing | ![pytest](https://img.shields.io/badge/pytest-0A9EDC?style=flat-square&logo=pytest&logoColor=white) <br> pytest, WebSocket test clients | Unit, integration and contract checks |
+| Infrastructure | ![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white) ![Vercel](https://img.shields.io/badge/Vercel-000000?style=flat-square&logo=vercel&logoColor=white) ![Render](https://img.shields.io/badge/Render-46E3B7?style=flat-square&logo=render&logoColor=black) <br> Docker, Docker Compose, Vercel, Render | Packaging and deployment |
 
 ---
 
@@ -176,9 +172,9 @@ For deep dives on **reconnect replay synchronization**, **AI hallucination preve
 
 ---
 
-## Core Engineering Workflows
+## ⚙️ Core Engineering Workflows
 
-### 1. Sequence-safe live scoring and reconnect recovery
+### 🔄 1. Sequence-safe live scoring and reconnect recovery
 
 ```mermaid
 sequenceDiagram
@@ -199,7 +195,7 @@ sequenceDiagram
 
 The persistent delivery sequence acts as a recovery cursor. A reconnecting client requests events after its last received sequence instead of depending solely on transient broadcasts. The design targets gap-free, duplicate-free recovery; the replay and fan-out tests are the appropriate way to verify this behavior.
 
-### 2. Over prediction lifecycle
+### 🎯 2. Over prediction lifecycle
 
 ```mermaid
 flowchart LR
@@ -218,11 +214,11 @@ flowchart LR
 
 Available buckets are `0-5`, `6-10`, and `11+`. Locking and scoring are handled by the backend rather than trusting the browser.
 
-### 3. Grounded AI and moderation
+### 🤖 3. Grounded AI and moderation
 
 The AI assistant uses stored match context to answer supported cricket questions. Requests for unavailable information, such as career statistics or weather, are outside its documented scope. Commentary and innings highlights are generated asynchronously, while routine demo commentary uses templates to conserve provider quota. Chat moderation and rate limiting provide separate controls for abusive content and excessive message frequency.
 
-### 4. Data model overview
+### 🗃️ 4. Data model overview
 
 | Collection / domain | Responsibility |
 | --- | --- |
@@ -235,7 +231,7 @@ The AI assistant uses stored match context to answer supported cricket questions
 
 This is a conceptual overview, not a complete database schema. See the backend schemas, database indexes and services for implementation details.
 
-### 5. Scalability and reliability
+### 📈 5. Scalability and reliability
 
 MongoDB provides persistent event history, while optional Redis distributes live events between API instances. Redis also coordinates chat limits across replicas. The simulator must remain a single writer per database to avoid competing demo updates. The architecture guide discusses scaling toward 100,000 fans; this is a design target, not a verified production capacity claim.
 
@@ -424,7 +420,7 @@ npm.cmd run build
 
 
 
-## Evaluation Walkthrough
+## 🔎 Evaluation Walkthrough
 
 Use the following scenarios to demonstrate the application to a reviewer. These are verification steps, not a claim that the tests have already passed.
 
@@ -441,9 +437,9 @@ Use the following scenarios to demonstrate the application to a reviewer. These 
 | Call the simulator as a fan | The API returns HTTP 403. |
 | Inspect demo and external fixture labels | Simulated and external data are clearly distinguished. |
 
-## Limitations & Roadmap
+## 🗺️ Limitations & Roadmap
 
-### Current constraints
+### ⚠️ Current constraints
 
 - The continuous demo is simulated cricket, not an actual live sporting event.
 - External fixture freshness depends on CricketData.org availability and quota.
@@ -451,7 +447,7 @@ Use the following scenarios to demonstrate the application to a reviewer. These 
 - Multi-instance deployments require Redis configuration and careful simulator ownership.
 - The 50-client test suite is a starting point for load verification, not evidence of 100,000 concurrent viewers.
 
-### Potential future enhancements
+### 🚀 Potential future enhancements
 
 - [ ] Measure reconnect correctness and p95/p99 latency under larger concurrent workloads.
 - [ ] Add centralized observability, alerting and production service-level objectives.
@@ -459,13 +455,16 @@ Use the following scenarios to demonstrate the application to a reviewer. These 
 - [ ] Introduce stronger distributed simulator ownership and failover controls.
 - [ ] Extend historical match analytics and personalized fan experiences.
 
-## Security & Responsible Deployment
+## 🛡️ Security & Responsible Deployment
 
 Keep API keys, database credentials and JWT secrets in environment variables. Restrict production CORS origins and database network access, rotate development credentials, and retain server-side authorization checks for privileged operations. AI answers should remain bounded by available match context, and simulated fixtures should always be clearly identified.
 
-## Author
+## 👨‍💻 Author
 
 **Ritesh Solke** — Full-Stack Developer
+
+[![GitHub](https://img.shields.io/badge/GitHub-riteshsolke2004-181717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/riteshsolke2004)
+[![Live Project](https://img.shields.io/badge/Live_Project-Krikbuzz_Live-009688?style=for-the-badge&logo=vercel&logoColor=white)](https://kric-buzz-live-im59.vercel.app)
 
 [GitHub Profile](https://github.com/riteshsolke2004) · [Project Repository](https://github.com/riteshsolke2004/KricBuzz-Live) · [Live Application](https://kric-buzz-live-im59.vercel.app)
 
@@ -473,6 +472,8 @@ Keep API keys, database credentials and JWT secrets in environment variables. Re
 
 <div align="center">
 
-**Krikbuzz Live — Real-time cricket, reliable event delivery, and interactive fan engagement.**
+🏏 **Krikbuzz Live — Real-time cricket, reliable event delivery, and interactive fan engagement.**
+
+⭐ If you find this project useful, consider starring the repository.
 
 </div>
