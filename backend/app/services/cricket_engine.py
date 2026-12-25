@@ -619,7 +619,7 @@ def reconstruct_match_scorecard(
         )
 
     active = inn2 if (current_innings == 2 and inn2 is not None) else inn1
-    last_seq = max((int(b.get("sequenceNumber", 0)) for b in balls), default=0)
+    last_seq = max((int(b.get("sequenceNumber", 0)) for b in balls), default=int(match_doc.get("lastSequenceNumber", 0)))
 
     # Active striker/non-striker/bowler: prefer admin override stored on match if set after last ball
     striker = match_doc.get("striker") or active["striker"]

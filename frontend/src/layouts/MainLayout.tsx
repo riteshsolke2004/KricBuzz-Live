@@ -66,7 +66,7 @@ export const MainLayout: React.FC = () => {
     navigate('/');
   };
 
-  const isLanding = location.pathname === '/';
+  const isLanding = location.pathname === '/welcome';
 
   return (
     <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', bgcolor: 'background.default' }}>
@@ -246,7 +246,7 @@ export const MainLayout: React.FC = () => {
                   size="small"
                   sx={{
                     color: 'rgba(255,255,255,0.92)',
-                    px: { xs: 1.25, sm: 2 },
+                    minWidth: 0, px: { xs: 0.5, sm: 2 },
                     py: { xs: 0.65, sm: 0.8 },
                     fontSize: { xs: '0.8rem', sm: '0.875rem' },
                     whiteSpace: 'nowrap',
@@ -262,7 +262,7 @@ export const MainLayout: React.FC = () => {
                   color="primary"
                   size="small"
                   sx={{
-                    px: { xs: 1.4, sm: 2.2 },
+                    minWidth: 0, px: { xs: 1, sm: 2.2 },
                     py: { xs: 0.65, sm: 0.8 },
                     fontSize: { xs: '0.8rem', sm: '0.875rem' },
                     whiteSpace: 'nowrap',
@@ -529,7 +529,7 @@ export const MainLayout: React.FC = () => {
               spacing={1.5}
             >
               <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.48)' }}>
-                © {new Date().getFullYear()} CricketLive Broadcast Centre. Built by Ritesh Solke.
+                © {new Date().getFullYear()} Krikbuzz Live Broadcast Centre. Built by Ritesh Solke.
               </Typography>
               <Stack direction="row" spacing={2} alignItems="center">
                 <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.45)', display: { xs: 'none', md: 'block' } }}>

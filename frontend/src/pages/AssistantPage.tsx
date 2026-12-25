@@ -78,7 +78,7 @@ export const AssistantPage: React.FC = () => {
       {aiStatus && !aiStatus.configured && (
         <Alert severity="info">
           No external Gemini or Groq API key is configured in <code>backend/.env</code>. Questions are answered
-          using CricketLive&apos;s deterministic, strictly data-grounded local engine. Add <code>GEMINI_API_KEY</code> or{' '}
+          using Krikbuzz Live&apos;s deterministic, strictly data-grounded local engine. Add <code>GEMINI_API_KEY</code> or{' '}
           <code>GROQ_API_KEY</code> to enable LLM responses.
         </Alert>
       )}

@@ -30,92 +30,26 @@ flowchart LR
     API2 -.->|Async / Non-blocking| LLM
 ```
 
-- **Source of truth**: Individual deliveries (`balls` collection) with a strictly monotonically increasing integer `sequenceNumber` (`seq`) allocated atomically via MongoDB `find_one_and_update(..., {"$inc": {"lastSequenceNumber": 1}})`. Scorecards are reconstructed from sorted deliveries by the pure cricket engine (`backend/app/services/cricket_engine.py`).
-- **Always-live Demo Match (`id = "demo"`)**: Driven by `backend/app/services/demo_simulator.py` every `2.5s` (`<= 3s`). Loops indefinitely across `demoCycle`s while **never resetting `lastSequenceNumber`**, preserving replay invariants forever.
-- **Zero-blocking AI**: Live ball persistence and WebSocket broadcast happen **before** spawning async background tasks for commentary (`generate_ball_commentary`) and end-of-innings highlights (`generate_innings_summary`).
+## How a delivery reaches fans
 
----
+The simulator and admin delivery endpoint use the same scoring function. One API writer owns the match. An asynchronous lock per match serializes prediction submissions and ball writes. The writer calculates the next sequence from the highest stored ball and the cached match counter. MongoDB enforces a unique match and sequence pair. The writer stores the ball before publishing. Wides and no-balls add runs without consuming a legal ball. Scorecard reconstruction reads the current demo cycle. Every new cycle retains the global sequence.
 
-## 2. Walkthrough Q1: How a Reconnecting Fan Gets Missed Balls (Race-Free Replay)
+## How reconnect works
 
-When a fan drops off the network after `seq = 15` and reconnects with:
+A fan who last saw 15 reconnects with /ws?matchId=demo&since=15. The hub registers the socket as replaying before querying MongoDB. A writer task sends missed balls in ascending order. Concurrent broadcasts go into a per-client buffer. Under the hub lock the server drains the buffer, skipping any ball at or below the last queued sequence, sends replay_complete and switches to live. For example, if delivery 17 arrived both in the database query and the buffer, only one copy is sent. The React hook ignores duplicates and reconnects from the last contiguous sequence on a gap. The REST history endpoint supports the same exclusive cursor. The UI adds active=true on initial load to avoid downloading previous demo rounds.
 
-```
-WS /ws?matchId=<id>&since=15
-```
+## Predictions and chat
 
-A naive implementation ("query DB, then add socket to broadcast set") has a classic **race condition**: any ball delivered *between* the DB query and subscribing to live broadcasts is silently lost. Conversely, subscribing *before* querying can deliver duplicates or out-of-order frames.
+Overs are one-based. The UI suggests the next unstarted over. A delivery locks its over even if the delivery is illegal. MongoDB enforces one entry per user, match, demo cycle, innings and over. Scoring sums total runs including extras. Exact, adjacent and distant picks earn 10, 3 and 0 points. A conditional update prevents repeat scoring. The match leaderboard aggregates scored picks across rounds. The account total is a separate write, so a crash between writes could require reconciliation.
 
-**Our per-match `asyncio.Lock` replay algorithm (`backend/app/websocket/manager.py`):**
+Chat permits five attempts per rolling ten seconds per user on the writer. Local abuse checks run before optional model moderation. A rejected message returns 422. Only approved messages are stored and published. During a provider outage only the local policy applies.
 
-```mermaid
-sequenceDiagram
-    participant C as Reconnecting Client (since=15)
-    participant H as MatchHub (per-match Lock)
-    participant DB as MongoDB (balls)
-    participant S as Live Simulator
+## Why Q&A cannot print model-generated statistics
 
-    C->>H: Connect (since=15)
-    H->>H: Acquire Lock -> Add client (state=REPLAYING, buffer=[]) -> Release Lock
-    S->>H: Ball #17 arrives during replay
-    H->>H: Lock -> Client is REPLAYING -> append #17 to buffer
-    H->>DB: Query balls WHERE matchId=id AND seq > 15 ORDER BY seq ASC
-    DB-->>H: Returns [Ball #16, Ball #17]
-    H->>C: Enqueue #16, #17 (last_sent_seq = 17)
-    H->>H: Acquire Lock -> Sort buffer -> Drop seq <= last_sent_seq (#17 deduped!)
-    H->>C: Emit replay_complete (lastSequence=17) -> Set state=LIVE -> Release Lock
-    S->>H: Ball #18 arrives
-    H->>C: Directly enqueue #18 (seq=18 > 17)
-```
+The provider returns an intent key such as batting_leader. The server resolves that key against stored batting rows and formats the answer. Unrecognized model output is discarded. Local matching handles supported questions during outages and returns an unavailable response for unknown topics. Classification can still misunderstand ambiguous questions. A separate background task asks the model to compose a commentary line using a restricted vocabulary and three placeholders. A validator checks the line before inserting delivery facts. Invalid output uses a deterministic line. Innings highlights use a separate three-item JSON prompt with a local fallback. That free-text summary has weaker guarantees than Q&A.
 
-**Three layers of safety:**
-1. **Server replay buffer + lock**: Guarantees zero gap and zero out-of-order frames during the transition from historical DB replay to live streaming.
-2. **Database uniqueness**: Compound unique index `(matchId, sequenceNumber)` on `balls` ensures sequence numbers never collide or duplicate.
-3. **Client deduplication (`useMatchWebSocket.ts`)**: Maintains `seenSeqsRef` (`Set<number>`) and `lastSeqRef` so even a proxy retry or duplicate frame can never double-render or corrupt the scoreboard.
+## What changes at 100,000 viewers
 
----
+The first likely limits are open sockets, event-loop CPU, queue memory and network egress. A 10 KB scorecard broadcast to 100,000 clients costs roughly 1 GB before compression per ball. Pre-encode once per gateway, send compact deltas, bound queues and disconnect slow readers with replay. Cache recent deliveries and snapshots for reconnect bursts. The current server materializes missed history in memory. Large backlogs should use a paginated cursor and backpressure. Move large prediction settlements to durable workers and batch database writes.
 
-## 3. Walkthrough Q2: How We Stop the AI From Inventing Statistics
-
-Our AI pipeline (`backend/app/services/ai_service.py`) uses **four defense-in-depth guardrails**:
-
-1. **Strict grounded context injection**: Every `/api/matches/:id/ask` call fetches the authoritative scorecard and recent deliveries directly from MongoDB and serializes them into compact JSON inside the system prompt. No ungrounded memory or web search is allowed.
-2. **Hard prompt constraints & explicit refusal**: The system prompt forbids inventing numbers, career records, weather, odds, or future results. Both the LLM prompt and the deterministic fallback explicitly refuse out-of-scope markers (`weather`, `salary`, `age`, `career`, `icc ranking`, `who will win`, `odds`, etc.) with *"That information is not available in the stored match data."*
-3. **Ball-only commentary**: `generate_ball_commentary()` receives **only** that single ball's exact JSON facts (`runsOffBat`, `extras`, `wicket`, `bowler`, `batsman`, `scoreAfterBall`) and is capped at one concise line (`<= 28 words`).
-4. **Deterministic grounded fallback**: If the LLM API key is missing, times out, or returns malformed JSON, answers fall back to `_answer_from_data_deterministic()` and commentary falls back to `_TEMPLATES` computed directly from the stored ball fields — **zero hallucination risk and 100% availability**.
-
-For chat moderation (`moderate_chat_message`), local regex/spam policy **always** runs first, followed by AI moderation when configured. Abuse returns **HTTP 422**, rate limits (`5 msgs / 10s`) return **HTTP 429**, and moderation is **never** silently bypassed.
-
----
-
-## 4. Walkthrough Q3: What Breaks First at 100,000 Concurrent Fans (and How to Scale)
-
-At **100,000 simultaneous WebSocket viewers** watching the same marquee match (e.g., India vs Pakistan final), here is the exact order in which bottlenecks appear and the concrete mitigation for each:
-
-| Order | What Breaks First | Why It Breaks | Production Mitigation |
-|---|---|---|---|
-| **1st** | **Single-process WS Hub & Memory / File Descriptors** | One FastAPI/uvicorn worker hits OS FD limits (`ulimit -n`), GIL/event-loop saturation iterating `100k` `ClientConnection` queues, and ~1.5–3 GB RAM in per-socket buffers. | Horizontally scale **20–40 WS gateway instances** (each holding 2.5k–5k conns) connected via **Redis Pub/Sub** (`backend/app/websocket/redis_bridge.py`, already implemented for `G1`). Pre-serialize each ball JSON **once** per hub before fanning out to sockets instead of serializing 100k times. |
-| **2nd** | **MongoDB Replay Thundering Herd** | When a cellular tower hiccups and 20,000 fans reconnect at once with `since=<seq>`, `get_match_balls()` and `build_and_sync_scorecard()` fire 20,000 identical MongoDB queries. | Cache the **last N balls (e.g., 120)** and latest rendered **scorecard snapshot** in **Redis** (keyed by `match:{id}:balls` sorted set + `match:{id}:scorecard`). Only fall back to MongoDB for deeply stale clients (`since` older than cache window). Add jittered exponential backoff on client reconnects (already in `useMatchWebSocket.ts`). |
-| **3rd** | **Broadcast Payload Size & Network Egress** | Broadcasting the full `scorecard` object on every ball (~4–8 KB × 100,000 = **400–800 MB per delivery!**). | Send compact **delta ball events** (~250 bytes each) over WS and let clients update locally or fetch full scorecard from a CDN-cached HTTP endpoint (`Cache-Control: s-maxage=1`). That cuts egress by **~20–30×**. |
-| **4th** | **Unbounded Fan Chat & Rate Limiter State** | In-memory `SlidingWindowRateLimiter` drifts across multiple replicas; 100k fans sending messages into one global chat room floods every socket. | Move rate limiting to **Redis atomic Lua / sorted-set counter**, shard fan chat into **rooms** (e.g., 500–2,000 fans per room), and batch/throttle chat broadcasts (`100ms` window). |
-| **5th** | **LLM API Quotas & Latency** | Calling Groq/Gemini per fan question (`ask`) or per chat message hits token/RPM limits immediately. | Cache common AI Q&A intents per `(matchId, seq, normalizedQuestion)`, move chat moderation to a fast local toxicity classifier + async LLM escalation, and keep AI commentary strictly **one generation per ball** (shared across all 100k fans). |
-
----
-
-## 5. Required Evaluation Contract Verification
-
-All contract routes are implemented and covered by `backend/tests/test_contract_and_load.py`:
-
-- `GET /api/health` → `{ "status": "ok" }`
-- `POST /api/auth/signup` `{email, password, name}` → `{ "token", "user" }` (`role: "fan"`)
-- `POST /api/auth/login` `{email, password}` → `{ "token", "user" }`
-- `GET /api/matches`
-- `GET /api/matches/:id/balls?since=<seq>` → `{ "balls": [...] }` (increasing `seq`)
-- `WS /ws?matchId=<id>&since=<seq>` → `"type": "ball"` with top-level integer `"seq"`
-- `POST /api/matches/:id/predictions` `{innings, over, bucket}` (`0-5`, `6-10`, `11+`)
-- `GET /api/matches/:id/leaderboard`
-- `POST /api/matches/:id/chat` `{text}` (5/10s → HTTP 429; abuse → HTTP 422)
-- `POST /api/matches/:id/ask` `{question}` → `{ "answer": "..." }`
-- `POST /api/matches/:id/simulate` (admin only → HTTP 403 for fans)
-- Always-live demo match `id = "demo"` (ball every `2.5s`, loops forever, monotonic `seq`)
-- Bonus features: **Browser push notifications for wickets**, **PWA offline scorecard**, **Voice "Ask the match"**, **G1 Redis Pub/Sub bridge**, **G2 AI 3-highlight innings summary**
+For two gateways, configure the same MongoDB and REDIS_URL on both, and set DEMO_SIMULATOR_ENABLED=false on the second. Route all HTTP writes to the primary. Route WebSockets to either. The Redis bridge discards self-origin events. Redis Pub/Sub is transient and MongoDB provides replay. Use docker compose --profile with-redis up -d redis for local Redis. Set REDIS_URL=redis://127.0.0.1:6379 for host processes or redis://redis:6379 inside Compose. Check /health on both for redisPubSub. The current lock and chat limiter are process-local. Multiple independent writers would need distributed coordination, a shared limiter and a durable outbox.

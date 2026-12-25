@@ -53,12 +53,13 @@ import type {
   CommentaryItem,
   InningsHighlight,
   MatchSummary,
+  LeaderboardEntry,
   PredictionItem,
   Scorecard,
 } from '../types';
 import { formatMatchDate, formatTime } from '../utils/formatters';
 
-type MatchTabKey = 'info' | 'live' | 'scorecard' | 'squads' | 'overs' | 'charts' | 'predictions' | 'ai' | 'chat';
+type MatchTabKey = 'leaders' | 'info' | 'live' | 'scorecard' | 'squads' | 'overs' | 'charts' | 'predictions' | 'ai' | 'chat';
 
 export const MatchCentrePage: React.FC = () => {
   const { matchId } = useParams<{ matchId: string }>();
@@ -78,8 +79,30 @@ export const MatchCentrePage: React.FC = () => {
   const [tab, setTab] = useState<MatchTabKey>('live');
   const [inningsTab, setInningsTab] = useState(0);
 
+  const [leaders, setLeaders] = useState<LeaderboardEntry[] | null>(null);
+  const [leaderError, setLeaderError] = useState(false);
+  const [cached, setCached] = useState(false);
+  const loadLeaders = useCallback(async () => {
+    if (tab !== 'leaders') return;
+    try {
+      const { data } = await api.get('/api/matches/' + matchId + '/leaderboard');
+      setLeaders(data.entries);
+      setLeaderError(false);
+    } catch {
+      setLeaderError(true);
+    }
+  }, [matchId, tab]);
+
+  useEffect(() => { loadLeaders(); }, [loadLeaders]);
+  useEffect(() => {
+    if (!scorecard || cached) return;
+    try {
+      localStorage.setItem('score:' + scorecard.matchId, JSON.stringify(scorecard));
+    } catch { /* Private browsers can disable persistent storage. */ }
+  }, [scorecard, cached]);
+
   const loadPredictions = useCallback(async () => {
-    if (!matchId || !isAuthenticated) return;
+    if (!matchId || !isAuthenticated) { setPredictions([]); return; }
     try {
       const { data } = await api.get<PredictionItem[]>(`/api/matches/${matchId}/predictions`);
       setPredictions(data);
@@ -94,15 +117,22 @@ export const MatchCentrePage: React.FC = () => {
     const loadAll = async () => {
       setLoading(true);
       setError(null);
+      setMatch(null);
+      setScorecard(null);
+      setBalls([]);
+      setChats([]);
+      setCommentary([]);
+      setInningsHighlights({});
       try {
         const [mRes, scRes, bRes, cRes, chRes] = await Promise.all([
           api.get<MatchSummary>(`/api/matches/${matchId}`),
           api.get<Scorecard>(`/api/matches/${matchId}/scorecard`),
-          api.get<BallRecord[] | { balls: BallRecord[] }>(`/api/matches/${matchId}/balls`),
+          api.get<BallRecord[] | { balls: BallRecord[] }>(`/api/matches/${matchId}/balls?active=true`),
           api.get<CommentaryItem[]>(`/api/matches/${matchId}/commentary?limit=120`),
           api.get<ChatMessage[]>(`/api/matches/${matchId}/chat`),
         ]);
         if (!active) return;
+        setCached(false);
         setMatch(mRes.data);
         setScorecard(scRes.data);
         setInningsHighlights(scRes.data.inningsHighlights || {});
@@ -121,6 +151,15 @@ export const MatchCentrePage: React.FC = () => {
         }
       } catch (err) {
         if (!active) return;
+        const saved = localStorage.getItem('score:' + matchId);
+        if (saved) {
+          const snapshot: Scorecard = JSON.parse(saved);
+          setScorecard(snapshot);
+          setCached(true);
+          setTab('scorecard');
+          setInningsTab(Math.max(0, snapshot.innings.length - 1));
+          return;
+        }
         setError(extractErrorMessage(err, 'Unable to load match centre.'));
       } finally {
         if (active) setLoading(false);
@@ -153,23 +192,24 @@ export const MatchCentrePage: React.FC = () => {
 
   useEffect(() => {
     loadPredictions();
-  }, [loadPredictions]);
+  }, [loadPredictions, scorecard?.demoCycle]);
 
   const { status: wsStatus, lastSequence } = useMatchWebSocket({
     matchId,
     initialSequence: scorecard?.lastSequenceNumber ?? 0,
     enabled: Boolean(matchId && !loading && scorecard),
     onBall: (payload, replayed) => {
+      setCached(false);
       setBalls((prev) => {
         if (prev.some((b) => b.sequenceNumber === payload.ball.sequenceNumber)) return prev;
-        return [...prev, payload.ball].sort((a, b) => a.sequenceNumber - b.sequenceNumber);
+        return [...prev.filter(b => b.cycle === payload.ball.cycle), payload.ball].sort((a, b) => a.sequenceNumber - b.sequenceNumber);
       });
       if (payload.scorecard) {
         setScorecard(payload.scorecard);
         if (payload.scorecard.inningsHighlights) {
           setInningsHighlights(payload.scorecard.inningsHighlights);
         }
-        setInningsTab(Math.max(0, payload.scorecard.innings.length - 1));
+        if (scorecard?.currentInnings !== payload.scorecard.currentInnings) setInningsTab(Math.max(0, payload.scorecard.innings.length - 1));
       }
       if (payload.predictionsScored && payload.predictionsScored.scoredCount > 0) {
         loadPredictions();
@@ -179,10 +219,12 @@ export const MatchCentrePage: React.FC = () => {
         const wicketMsg = `WICKET! ${payload.ball.wicket.playerOut} dismissed!`;
         notify(wicketMsg, 'error');
         if (wicketAlertsEnabled && 'Notification' in window && Notification.permission === 'granted') {
-          new Notification(`${scorecard?.title || 'CricketLive'} — WICKET!`, {
-            body: `${payload.ball.wicket.playerOut} (${payload.ball.wicket.dismissalType || 'OUT'}) • ${payload.ball.displayOver} ov`,
-            icon: '/favicon.svg',
-          });
+          void navigator.serviceWorker?.getRegistration().then(reg => {
+            const title = scorecard?.title || 'Krikbuzz Live';
+            const options = { body: wicketMsg, icon: '/favicon.svg' };
+            if (reg) return reg.showNotification(title, options);
+            new Notification(title, options);
+          }).catch(() => notify('Browser alerts unavailable.', 'warning'));
         }
       } else if (!replayed && payload.ball.deliveryType === 'SIX') {
         notify(`SIX! ${payload.ball.batsman} clears the ropes!`, 'info');
@@ -195,26 +237,46 @@ export const MatchCentrePage: React.FC = () => {
     onCommentary: (item) => {
       setCommentary((prev) => {
         if (prev.some((c) => c.sequenceNumber === item.sequenceNumber)) return prev;
-        return [item, ...prev].sort((a, b) => b.sequenceNumber - a.sequenceNumber);
+        return [item, ...prev].sort((a, b) => b.sequenceNumber - a.sequenceNumber).slice(0, 150);
       });
     },
     onChat: (msg) => {
-      setChats((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
+      setChats((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg].slice(-100)));
     },
     onMatchStatus: (summary, updatedScorecard) => {
       setMatch(summary);
       if (updatedScorecard) {
+        if (updatedScorecard.demoCycle !== scorecard?.demoCycle) {
+          setBalls([]);
+          setCommentary([]);
+          setPredictions([]);
+          setInningsHighlights({});
+        }
+        setInningsTab(Math.max(0, updatedScorecard.innings.length - 1));
         setScorecard(updatedScorecard);
       } else {
         api.get<Scorecard>(`/api/matches/${matchId}/scorecard`).then(({ data }) => setScorecard(data));
       }
     },
     onPredictionScored: (data) => {
+      loadLeaders();
       loadPredictions();
       refreshUser();
       notify(`Over ${data.overNumber} finished (${data.actualRuns} runs) — predictions scored!`, 'success');
     },
   });
+
+  useEffect(() => {
+    if (wsStatus !== 'LIVE' || !matchId) return;
+    loadPredictions();
+    loadLeaders();
+    api.get<CommentaryItem[]>('/api/matches/' + matchId + '/commentary?limit=120')
+      .then(({ data }) => setCommentary(prev => [...prev, ...data.filter(c => !prev.some(x => x.id === c.id))]))
+      .catch(() => {});
+    api.get<ChatMessage[]>('/api/matches/' + matchId + '/chat')
+      .then(({ data }) => setChats(prev => [...data, ...prev.filter(c => !data.some(x => x.id === c.id))].slice(-100)))
+      .catch(() => {});
+  }, [wsStatus, matchId]);
 
   if (loading) {
     return (
@@ -233,7 +295,7 @@ export const MatchCentrePage: React.FC = () => {
   const activeInn = scorecard.innings[scorecard.innings.length - 1];
   const selectedInn = scorecard.innings[Math.min(inningsTab, scorecard.innings.length - 1)] || activeInn;
   const commentaryMap = new Map(commentary.map((c) => [c.sequenceNumber, c]));
-  const ballsNewestFirst = [...balls].sort((a, b) => b.sequenceNumber - a.sequenceNumber);
+  const ballsNewestFirst = [...balls].sort((a, b) => b.sequenceNumber - a.sequenceNumber).slice(0, 150);
 
   // Lookup live stats for active striker, non-striker, and bowler
   const strikerStat = activeInn?.batting.find((b) => b.name === scorecard.striker);
@@ -255,7 +317,7 @@ export const MatchCentrePage: React.FC = () => {
       : null;
 
   const wsBadgeProps = {
-    LIVE: { label: 'WS LIVE', color: '#065F46', bg: '#D1FAE5', icon: <Wifi size={13} /> },
+    LIVE: { label: 'Connected', color: '#065F46', bg: '#D1FAE5', icon: <Wifi size={13} /> },
     REPLAYING: { label: 'SYNCING...', color: '#1E40AF', bg: '#DBEAFE', icon: <Radio size={13} /> },
     RECONNECTING: { label: 'RECONNECTING', color: '#92400E', bg: '#FEF3C7', icon: <WifiOff size={13} /> },
     CONNECTING: { label: 'CONNECTING', color: '#334155', bg: '#E2E8F0', icon: <Radio size={13} /> },
@@ -264,12 +326,16 @@ export const MatchCentrePage: React.FC = () => {
 
   return (
     <Stack spacing={3}>
+      {cached && <Alert severity="warning">Offline scorecard from your last visit. Reconnecting…</Alert>}
+      <Box role="status" sx={{ position: 'absolute', width: '1px', height: '1px', clipPath: 'inset(50%)', overflow: 'hidden' }}>
+        {scorecard.battingTeam} {cs.runs} for {cs.wickets} after {cs.overs} overs
+      </Box>
       {/* Stadium Broadcast Scoreboard Header */}
       <Box
         className="stadium-hero"
         sx={{
           borderRadius: 4,
-          p: { xs: 2.5, md: 3.5 },
+          p: { xs: 1.5, md: 3.5 },
           color: '#FFFFFF',
           boxShadow: '0 18px 40px rgba(6, 14, 26, 0.2)',
           border: '1px solid rgba(255,255,255,0.08)',
@@ -296,7 +362,7 @@ export const MatchCentrePage: React.FC = () => {
             )}
             <Chip
               size="small"
-              label={`${scorecard.matchFormat} • ${scorecard.totalOvers} Overs • ${
+              label={`${scorecard.matchId === 'demo' ? 'Demo' : scorecard.matchFormat} • ${scorecard.totalOvers} Overs • ${
                 scorecard.dataSource === 'LIVE_API' ? 'CricketData.org' : 'Simulated'
               }`}
               sx={{
@@ -476,13 +542,15 @@ export const MatchCentrePage: React.FC = () => {
                     bgcolor: 'rgba(255,255,255,0.08)',
                     border: '1px solid rgba(255,255,255,0.12)',
                     backdropFilter: 'blur(6px)',
-                    minWidth: 84,
+                    minWidth: { xs: 0, sm: 84 },
+                    flex: { xs: 1, sm: "initial" },
+                    paddingInline: { xs: 0.8, sm: 2 },
                   }}
                 >
                   <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)', fontSize: '0.66rem', textTransform: 'uppercase', letterSpacing: '0.06em', display: 'block' }}>
                     {stat.label}
                   </Typography>
-                  <Typography variant="h6" className="tabular-nums" sx={{ fontWeight: 800, lineHeight: 1.2 }}>
+                  <Typography variant="h6" className="tabular-nums" sx={{ fontWeight: 800, fontSize: {xs: '0.9rem', sm: '1.2rem'}, lineHeight: 1.2 }}>
                     {stat.value}
                   </Typography>
                 </Box>
@@ -649,7 +717,7 @@ export const MatchCentrePage: React.FC = () => {
       {/* Current Over Bar */}
       {scorecard.lastSixDeliveries.length > 0 && (
         <Paper variant="outlined" sx={{ px: 2.5, py: 1.6, borderRadius: 3, bgcolor: '#FFFFFF' }}>
-          <CurrentOverBar balls={scorecard.lastSixDeliveries} title="Last 6 Legal Deliveries" />
+          <CurrentOverBar balls={scorecard.lastSixDeliveries} title="Recent deliveries" />
         </Paper>
       )}
 
@@ -700,18 +768,21 @@ export const MatchCentrePage: React.FC = () => {
               value={tab}
               onChange={(_, v) => setTab(v as MatchTabKey)}
               variant="scrollable"
+              aria-label="Match centre"
+              allowScrollButtonsMobile
               scrollButtons="auto"
               sx={{ px: 1, bgcolor: '#FFFFFF' }}
             >
-              <Tab value="info" icon={<Info size={15} />} iconPosition="start" label="Info" />
               <Tab value="live" icon={<Radio size={15} />} iconPosition="start" label="Commentary" />
               <Tab value="scorecard" icon={<ClipboardList size={15} />} iconPosition="start" label="Scorecard" />
-              <Tab value="squads" icon={<Users size={15} />} iconPosition="start" label="Squads" />
+              <Tab value="predictions" icon={<Target size={15} />} iconPosition="start" label="Predictions" />
+              <Tab value="ai" icon={<Bot size={15} />} iconPosition="start" label="Ask the match" />
+              <Tab value="chat" icon={<MessageSquare size={15} />} iconPosition="start" label="Chat" sx={{ display: { lg: 'none' } }} />
+              <Tab value="leaders" icon={<Trophy size={15} />} iconPosition="start" label="Leaderboard" />
               <Tab value="overs" icon={<Layers size={15} />} iconPosition="start" label="Overs" />
               <Tab value="charts" icon={<BarChart3 size={15} />} iconPosition="start" label="Analytics" />
-              <Tab value="predictions" icon={<Target size={15} />} iconPosition="start" label="Predictions" />
-              <Tab value="ai" icon={<Bot size={15} />} iconPosition="start" label="Ask AI" />
-              <Tab value="chat" icon={<MessageSquare size={15} />} iconPosition="start" label="Chat" sx={{ display: { lg: 'none' } }} />
+              <Tab value="squads" icon={<Users size={15} />} iconPosition="start" label="Squads" />
+              <Tab value="info" icon={<Info size={15} />} iconPosition="start" label="Info" />
             </Tabs>
           </Paper>
 
@@ -918,6 +989,25 @@ export const MatchCentrePage: React.FC = () => {
               predictions={predictions}
               onSubmitted={(p) => setPredictions((prev) => [p, ...prev])}
             />
+          )}
+
+          {tab === 'leaders' && (
+            <Paper variant="outlined" sx={{ p: 2.5 }}>
+              <Typography variant="h6">Match leaderboard</Typography>
+              <Typography variant="body2" color="text.secondary" mb={2}>
+                Points across all rounds of this match. Exact picks earn 10 points, adjacent picks earn 3.
+              </Typography>
+              {leaderError ? <Alert severity="error">Could not load rankings.</Alert> :
+                !leaders ? <Skeleton height={70} /> :
+                !leaders.length ? <Alert severity="info">Make the first prediction to join the board.</Alert> :
+                leaders.map(row => (
+                  <Stack key={row.userId} direction="row" spacing={2} py={1.5} borderTop="1px solid #e2e8f0">
+                    <strong>#{row.rank}</strong>
+                    <Typography noWrap sx={{ flex: 1 }}>{row.username}</Typography>
+                    <strong>{row.totalPoints} pts</strong>
+                  </Stack>
+                ))}
+            </Paper>
           )}
 
           {/* ASK AI TAB */}

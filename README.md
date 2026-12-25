@@ -1,177 +1,60 @@
-# CricketLive – Real-Time Cricket Match Centre
+# Krikbuzz Live
 
-A full-stack, real-time cricket web application inspired by Cricbuzz, built with **React + Vite + TypeScript + Material UI**, **FastAPI**, **MongoDB**, **standard WebSockets** (with strictly ordered sequence replay & reconnect race handling), and **AI assistance** (Gemini / Groq with safe data-grounded fallbacks).
+Open [the live demo](http://127.0.0.1:8011/matches/demo) after startup. Guests can watch, ask questions and see the rankings. Create a fan account to predict and chat. The five-over India vs Australia simulation runs at a 2.5 second cadence and loops through both innings. All demo scores are simulated.
 
-> **Simulated Data Notice:** All match data is generated via an admin-controlled ball simulator persisted in MongoDB. It is explicitly labeled as simulated throughout the UI and API.
+## Start on Windows
 
----
+Install Python 3.11, Node 22 and MongoDB. From the folder containing this README, run in PowerShell
 
-## Features Implemented
+~~~powershell
+.\Start-Krikbuzz.ps1
+~~~
 
-- **Authentication & Authorization**: Register, login, logout, bcrypt password hashing, JWT tokens, protected user & admin routes, role-based authorization (`USER` / `ADMIN`).
-- **Home & Match Lists**: Live, Upcoming, and Completed match sections with reusable broadcast match cards, search, and format filters (`T10`, `T20`, `ODI`, `TEST`).
-- **Live Match Centre**:
-  - Real-time scoreboard (runs, wickets, overs, CRR, RRR, target, innings, status)
-  - Full batting & bowling scorecards, extras breakdown, and fall of wickets
-  - Last 6 legal delivery visual ball pills (`0`, `1`, `2`, `4`, `6`, `W`, `WD`, `NB`, `B`, `LB`)
-  - Ball-by-ball commentary stream with async AI commentary
-  - Over Analytics (Recharts Manhattan bar chart & cumulative Worm line chart)
-- **Admin Dashboard & Ball Simulator**:
-  - Create & manage matches with full squads
-  - Start, pause, end innings, and complete matches
-  - Update striker, non-striker, and bowler
-  - Accurate cricket scoring rules: wides/no-balls (illegal), byes/leg-byes (legal, not charged to bowler), wickets (run-out not credited to bowler), strike rotation on odd runs & over completion, maidens, idempotency protection
-- **Standard WebSocket Real-Time Engine** (`/ws?matchId=<id>&since=<seq>`):
-  - Strictly increasing per-match `sequenceNumber` persisted in MongoDB before broadcast
-  - Race-free per-match `asyncio.Lock` replay buffer eliminating gaps & duplicates during reconnect
-  - Exponential backoff reconnect & client-side deduplication
-  - Live WebSocket connection status & sequence badge in the UI
-- **Over Prediction System & Leaderboard**:
-  - Predict upcoming over runs before it begins (`0–5`, `6–10`, `11+`)
-  - Automatic locking when the over starts
-  - Automatic exactly-once scoring when the over completes (Exact `+10`, Adjacent `+3`, Non-adjacent `0`)
-  - Overall & Match-specific Leaderboard with top-3 podium cards and tie-aware ranking
-- **Real-Time Fan Chat**:
-  - MongoDB-persisted & WebSocket-broadcast match chat
-  - Sliding-window rate limiting (**max 5 messages per user per 10 seconds**)
-  - AI + local policy moderation rejecting abusive/spam messages with **HTTP 422**
-- **AI Cricket Assistant & Async Commentary**:
-  - Grounded match Q&A (`/api/ai/ask`) backed strictly by stored MongoDB state (Gemini / Groq + deterministic local fallback)
-  - Asynchronous non-blocking ball commentary (`asyncio.create_task`) with rich template fallback
+The first run installs dependencies, builds the UI, and creates a local JWT secret if there is no backend/.env file. The launcher checks for MongoDB on port 27017 and can start an installed Windows MongoDB server using .mongodb-data. It starts one FastAPI worker serving the compiled React app, REST API and WebSockets at the same origin. Use -Rebuild after source or dependency changes. Use -Port 8020 if 8011 is busy. Use one writer per database. The launcher defaults to database krikbuzz_live and allows shell overrides for MONGODB_DB and MONGODB_URI.
 
----
+## Docker alternative
 
-## Project Structure
+With Docker Compose and free ports 27017 and 8011, set a long random JWT_SECRET_KEY in the shell or an ignored root .env file. In PowerShell with Python installed
 
-```
-d:\KrickBuzz\
-├── backend/
-│   ├── app/
-│   │   ├── api/            # FastAPI routers (auth, matches, simulator, predictions, chat, ai)
-│   │   ├── core/           # Config, JWT/bcrypt security, exceptions
-│   │   ├── database/       # Motor MongoDB client & unique/partial indexes
-│   │   ├── schemas/        # Pydantic v2 request/response schemas
-│   │   ├── services/       # Pure cricket scoring engine, match service, AI service, rate limiter
-│   │   ├── websocket/      # Race-free per-match WebSocket hub & replay manager
-│   │   └── main.py         # App entry point, CORS, /health, /ws
-│   ├── scripts/seed.py     # Idempotent seed script (admin, fans, live/upcoming/completed matches)
-│   ├── tests/              # Unit & full MongoDB integration tests
-│   ├── requirements.txt
-│   └── .env.example
-├── frontend/
-│   ├── src/
-│   │   ├── components/     # MatchCard, BallIndicator, FanChatPanel, OverPredictionPanel, AskAIPanel, etc.
-│   │   ├── context/        # AuthContext, NotificationContext
-│   │   ├── hooks/          # useMatchWebSocket (replay & dedup)
-│   │   ├── layouts/        # MainLayout (responsive MUI navbar + drawer)
-│   │   ├── pages/          # Home, MatchesList, MatchCentre, Leaderboard, Assistant, Auth, Admin
-│   │   ├── services/       # Axios client + error helpers
-│   │   ├── theme/          # Material UI broadcast theme
-│   │   ├── types/          # TypeScript domain types
-│   │   └── utils/          # Formatters & ball pill color helpers
-│   └── package.json
-├── docker-compose.yml      # Optional MongoDB & Redis services
-└── DEVELOPMENT_PROGRESS.md
-```
+~~~powershell
+$env:JWT_SECRET_KEY = python -c "import secrets; print(secrets.token_hex(32))"
+docker compose up --build -d
+~~~
 
----
+Save that secret securely for subsequent deployments. The container fails startup if the secret is unset. The app listens on loopback at port 8011. For an internet deployment use a TLS reverse proxy that forwards /ws upgrades and HTTP traffic to this same service. Supply production secrets through your host and restrict database and Redis access to the private network.
 
-## Quick Start (Local Windows Setup)
+## Accounts and AI
 
-### 1. Start MongoDB
-You can use **either** the locally installed MongoDB Server 8.2 or Docker:
+Sign up first. Public registrations always receive the fan role. To grant an existing account admin rights, replace the sample address below with your own registered email and run the command on the trusted server. Sign in again afterward.
 
-**Option A – Local MongoDB binary:**
-```powershell
-mkdir d:\KrickBuzz\.mongodb-data -Force
-"C:\Program Files\MongoDB\Server\8.2\bin\mongod.exe" --dbpath d:\KrickBuzz\.mongodb-data --port 27017 --bind_ip 127.0.0.1
-```
+~~~powershell
+Set-Location backend
+$env:MONGODB_DB = 'krikbuzz_live'
+.\.venv\Scripts\python.exe -m scripts.promote_admin fan@example.com
+~~~
 
-**Option B – Docker Compose:**
-```powershell
-docker compose up -d mongodb
-```
+For Docker use docker compose exec app python -m scripts.promote_admin fan@example.com. The optional scripts/seed.py creates sample accounts with known passwords for disposable local databases only.
 
-### 2. Backend Setup (FastAPI)
-```powershell
-cd d:\KrickBuzz\backend
-copy .env.example .env   # (already created for local dev)
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+For local Python, add AI_PROVIDER=groq and GROQ_API_KEY to backend/.env or set AI_PROVIDER=gemini and GEMINI_API_KEY. Set GROQ_MODEL or GEMINI_MODEL to a model enabled for that account. For Compose use shell variables or root .env. Restart after editing. Never put private keys in frontend variables. Each simulated ball can trigger a provider request, so plan for around 24 requests per minute plus chat, highlights and Q&A. Provider errors trigger a cooldown that respects numeric Retry-After values. Check provider and source fields in responses to see if a request used the local fallback. Model-backed moderation, commentary and question classification require a working provider quota.
 
-# Seed sample admin, fan users, and 3 simulated matches
-.\.venv\Scripts\python.exe scripts\seed.py
+## Test and develop
 
-# Start FastAPI server (Swagger UI at http://127.0.0.1:8000/docs)
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
-```
+From backend with local MongoDB running
 
-### 3. Frontend Setup (React + Vite + MUI)
-```powershell
-cd d:\KrickBuzz\frontend
-npm.cmd install --legacy-peer-deps
-npm.cmd run dev
-```
-Open **http://localhost:5173** in your browser.
+~~~powershell
+.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe scripts/check_live.py http://127.0.0.1:8011
+~~~
 
----
+The tests use temporary databases. The live script opens 50 sockets and measures four deliveries plus replay. For remote tests synchronize client and server clocks. The latency clock starts at the server event timestamp. A local benchmark does not establish public internet latency.
 
-## Default Seed Accounts
+For hot reload, run python -m uvicorn app.main:app --reload --port 8000 in the backend virtual environment and npm.cmd run dev in frontend. Vite proxies /api and /ws. Stop the other simulator first or use a separate database.
 
-| Role | Email | Password |
-|---|---|---|
-| **ADMIN** | `admin@cricketlive.com` | `Admin@Cricket2026` |
-| USER | `rohit.fan@cricketlive.com` | `Fan@12345` |
-| USER | `priya.fan@cricketlive.com` | `Fan@12345` |
-| USER | `dev.fan@cricketlive.com` | `Fan@12345` |
+## Browser features
 
-> Change `JWT_SECRET_KEY` and `SEED_ADMIN_PASSWORD` in `backend/.env` before deploying to any shared environment.
+The production build caches the shell and stores the latest public scorecard on the device. Visit a match online first. Voice input depends on browser speech recognition. Wicket alerts use notification permission and require the live page to remain connected. Background Web Push after closing the page is not included. Use HTTPS or localhost for browser permissions.
 
----
-
-## AI & CricketData.org Configuration (Optional)
-
-In `backend/.env`:
-```env
-# AI (Groq / Gemini)
-AI_PROVIDER=groq
-GROQ_API_KEY=your_groq_key_here
-
-# Real-Time Cricket Data Feed (CricketData.org / CricAPI free tier: 100 hits/day)
-DATA_SOURCE=hybrid
-CRICKETDATA_API_KEY=your_cricketdata_key_here
-CRICKETDATA_BASE_URL=https://api.cricapi.com/v1
-CRICKETDATA_SYNC_ENABLED=false         # Keep false on free tier; use Admin "Sync Now"
-CRICKETDATA_SYNC_INTERVAL_SECONDS=600
-CRICKETDATA_DAILY_BUDGET=90            # Leaves 10-hit safety buffer below 100/day
-```
-Use the **Admin Dashboard → Live Data Feed (CricketData.org)** tab to check your daily quota usage, click **Sync Current Matches (1 hit)**, and click **Sync Scorecard (1 hit)** on individual real matches.
-If no external AI key is configured, CricketLive remains fully operational using its **data-grounded QA fallback**, **commentary templates**, and **strict local chat moderation policy**.
-
----
-
-## Running Tests
-
-```powershell
-# With MongoDB running on 127.0.0.1:27017
-cd d:\KrickBuzz\backend
-.\.venv\Scripts\python.exe -m pytest -v
-```
-Tests cover:
-1. Legal-ball counting (wides, no-balls, byes, leg-byes)
-2. Wicket & run-out bowler-credit rules
-3. Invalid wicket validation on wides/no-balls
-4. Over completion, maiden detection & strike rotation
-5. Scoreboard CRR/RRR/strike-rate calculations
-6. Prediction bucket scoring (`+10` / `+3` / `0`)
-7. Auth registration, login, duplicate email (`409`), admin endpoint guard (`403`)
-8. Simulator persistence, idempotency, prediction locking (`409`) & duplicate-scoring guard
-9. Leaderboard ranking
-10. WebSocket reconnect replay (`since=3` -> exact sequence `[4, 5, 6, 7]` + live ball `8`)
-11. Chat moderation rejection (`422`) & rate limiting (`429`)
-12. AI grounded fallback & commentary template fallback
-
----
+See [the walkthrough](ARCHITECTURE.md) for replay, AI guardrails and scaling limits. DEVELOPMENT_PROGRESS.md is the historical build log.
 
 ## Key API Endpoints (including Evaluation Contract)
 

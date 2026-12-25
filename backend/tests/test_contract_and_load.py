@@ -214,7 +214,8 @@ def test_required_contract_endpoints_end_to_end(client: TestClient):
     )
     assert ask_ok.status_code == 200
     assert "answer" in ask_ok.json()
-    assert "8" in ask_ok.json()["answer"] or "Rohit" in ask_ok.json()["answer"]
+    # Rohit took a single. Virat then faced 2, 0, 4, 1 before returning strike.
+    assert "Virat" in ask_ok.json()["answer"] and "7 run" in ask_ok.json()["answer"]
 
     ask_refuse = client.post(
         f"/api/matches/{match_id}/ask",
@@ -316,3 +317,73 @@ def test_g2_innings_summary_returns_3_highlights():
     assert "64/2" in res["highlights"][0]
     assert "Rohit Sharma" in res["highlights"][1]
     assert "Mitchell Starc" in res["highlights"][2]
+
+
+def test_repeat_predictions_are_isolated_per_demo_round(client):
+    from app.api.predictions import _submit_prediction_core
+    from app.api.simulator import execute_delivery
+    from app.schemas import SimulateBallRequest
+    from app.services.match_service import build_and_sync_scorecard
+
+    async def play():
+        db = mongo.get_db()
+        fan = {"_id": "repeat-fan", "username": "repeat"}
+        doc = await ensure_demo_match(db)
+        for runs in (2, 0):
+            await _start_next_demo_cycle(db, doc)
+            doc = await ensure_demo_match(db)
+            card = await build_and_sync_scorecard(db, "demo")
+            assert card["lastSequenceNumber"] == doc["lastSequenceNumber"]
+            pick = await _submit_prediction_core(db, fan, "demo", 1, 1, "0-5")
+            for i in range(6):
+                delivery = await execute_delivery(db, "demo", SimulateBallRequest(runs=runs))
+                assert delivery["ball"]["seq"] == doc["lastSequenceNumber"] + i + 1
+            scored = await db.predictions.find_one({"_id": pick["id"]})
+            assert scored["actualRuns"] == runs * 6
+            assert scored["pointsAwarded"] == (0 if runs else 10)
+            doc = await ensure_demo_match(db)
+
+    client.portal.call(play)
+
+
+def test_untrusted_model_cannot_supply_stats(monkeypatch):
+    from app.services import ai_service as ai
+
+    async def invented(*args, **kwargs):
+        return "The batter has 999 runs", "MOCK"
+
+    monkeypatch.setattr(ai, "_call_llm", invented)
+    card = {"innings": [{"battingTeam": "India", "batting": [
+        {"name": "Rohit", "runs": 24, "balls": 10, "fours": 3, "sixes": 1, "strikeRate": 240}
+    ]}]}
+    result = asyncio.run(ai.ask_match_assistant("Who is the top scorer?", card, []))
+    assert "24 run" in result["answer"] and "999" not in result["answer"]
+    result = asyncio.run(ai.ask_match_assistant("What is the top scorer's salary?", card, []))
+    assert result["answer"] == ai.REFUSAL
+    line, source = asyncio.run(ai.generate_ball_commentary(
+        "Demo", "India", {"runs": 4, "batsman": "Rohit", "bowler": "Starc"},
+        {"runs": 24, "wickets": 0, "overs": "1.4"}))
+    assert "999" not in line and "FOUR" in line and source == "TEMPLATE"
+
+
+def test_model_paths(monkeypatch):
+    from app.services import ai_service as ai
+
+    async def model(prompt, *args, **kwargs):
+        if "broadcast" in prompt:
+            return "OUTCOME! PLAYERS. That makes it SCORE.", "MOCK"
+        if "moderator" in prompt:
+            return '{"approved":false,"reason":"harassment"}', "MOCK"
+        return "rate", "MOCK"
+
+    monkeypatch.setattr(ai, "_call_llm", model)
+    monkeypatch.setattr(ai, "_pick_provider", lambda: "groq")
+    line, source = asyncio.run(ai.generate_ball_commentary(
+        "Demo", "India", {"runs": 6, "batsman": "Rohit", "bowler": "Starc"},
+        {"runs": 24, "wickets": 0, "overs": "1.4"}))
+    assert line.startswith("SIX! Starc to Rohit") and source == "MOCK"
+    assert not asyncio.run(ai.moderate_chat_message("test moderation"))["approved"]
+    result = asyncio.run(ai.ask_match_assistant("How fast are they scoring?", {
+        "currentScore": {"runs": 24, "wickets": 0, "runRate": 12, "overs": "2.0"}
+    }, []))
+    assert "12" in result["answer"] and result["provider"] == "MOCK"

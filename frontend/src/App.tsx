@@ -17,7 +17,8 @@ export const App: React.FC = () => {
     <BrowserRouter>
       <Routes>
         <Route element={<MainLayout />}>
-          <Route path="/" element={<LandingPage />} />
+          <Route path="/" element={<Navigate to="/matches/demo" replace />} />
+          <Route path="/welcome" element={<LandingPage />} />
           <Route
             path="/home"
             element={
@@ -65,9 +66,7 @@ export const App: React.FC = () => {
           <Route
             path="/matches/:matchId"
             element={
-              <ProtectedRoute>
-                <MatchCentrePage />
-              </ProtectedRoute>
+              <MatchCentrePage />
             }
           />
           <Route

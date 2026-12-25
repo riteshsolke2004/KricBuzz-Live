@@ -517,7 +517,7 @@ export const LandingPage: React.FC = () => {
               Simple Flow
             </Typography>
             <Typography variant="h4" fontWeight={800} color="secondary.main">
-              How CricketLive Works
+              How Krikbuzz Live Works
             </Typography>
           </Box>
           <Grid2 container spacing={3}>

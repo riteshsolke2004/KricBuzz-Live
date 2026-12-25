@@ -188,6 +188,7 @@ export interface InningsDetail {
 }
 
 export interface Scorecard {
+  demoCycle?: number;
   matchId: string;
   title: string;
   status: MatchStatus;
@@ -221,6 +222,7 @@ export interface Scorecard {
 }
 
 export interface BallRecord {
+  cycle?: number;
   id: string;
   matchId: string;
   seq?: number;

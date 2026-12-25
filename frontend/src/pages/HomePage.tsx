@@ -284,7 +284,7 @@ export const HomePage: React.FC = () => {
               </Stack>
             ) : (
               <Stack spacing={1.5}>
-                <Typography variant="h3">CricketLive Broadcast Centre</Typography>
+                <Typography variant="h3">Krikbuzz Live Broadcast Centre</Typography>
                 <Typography variant="body1" sx={{ color: 'rgba(255,255,255,0.75)' }}>
                   Real-time cricket scores, ball-by-ball commentary, over predictions, fan chat, and Groq AI assistance.
                 </Typography>

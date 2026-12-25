@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from app.services.match_lock import serialized_write
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -98,16 +99,23 @@ async def async_generate_and_broadcast_innings_summary(
     match_id: str,
     match_title: str,
     innings_data: dict,
+    cycle: int | None = None,
 ) -> None:
     """G2: Generate 3 grounded AI highlights asynchronously when an innings finishes."""
     try:
         summary = await generate_innings_summary(match_title=match_title, innings_data=innings_data)
         summary["generatedAt"] = datetime.now(timezone.utc).isoformat()
         inn_key = str(summary["innings"])
-        await db.matches.update_one(
-            {"_id": match_id},
+        result = await db.matches.update_one(
+            {"_id": match_id, "demoCycle": cycle},
             {"$set": {f"inningsHighlights.{inn_key}": summary}},
         )
+        await db.highlights.replace_one(
+            {"_id": f"{match_id}:{cycle}:{inn_key}"},
+            {"matchId": match_id, "cycle": cycle, **summary}, upsert=True,
+        )
+        if not result.matched_count:
+            return
         await ws_manager.broadcast_match_event(
             match_id,
             {
@@ -392,6 +400,7 @@ async def complete_match(
     return {"match": summary, "scorecard": final_scorecard}
 
 
+@serialized_write
 async def execute_delivery(
     db: AsyncIOMotorDatabase,
     match_id: str,
@@ -454,13 +463,10 @@ async def execute_delivery(
 
     over_number, ball_num_display, display_over = compute_next_ball_position(innings_balls)
 
-    # Atomically allocate strictly increasing sequenceNumber per match (never resets!)
-    seq_doc = await db.matches.find_one_and_update(
-        {"_id": match_id},
-        {"$inc": {"lastSequenceNumber": 1}, "$set": {"updatedAt": datetime.now(timezone.utc)}},
-        return_document=ReturnDocument.AFTER,
-    )
-    seq_num = int(seq_doc["lastSequenceNumber"])
+    # Recover the high-water mark even after a crash before summary persistence.
+    latest = await db.balls.find_one({"matchId": match_id}, sort=[("sequenceNumber", -1)])
+    seq_num = max(doc.get("lastSequenceNumber", 0), latest["sequenceNumber"] if latest else 0) + 1
+    seq_doc = {**doc, "lastSequenceNumber": seq_num}
 
     # Determine next batter if wicket fell
     new_batter = payload.newBatter.strip() if payload.newBatter else None
@@ -502,11 +508,12 @@ async def execute_delivery(
         raise ConflictError("Duplicate delivery sequence detected; please retry.")
 
     # Lock predictions for this over as soon as the over starts!
-    await lock_over_predictions(db, match_id, current_innings, over_number)
+    await lock_over_predictions(db, match_id, current_innings, over_number, effective_cycle)
 
     # Reconstruct full scorecard including the newly persisted delivery
     all_balls.append(ball_doc)
     scorecard = reconstruct_match_scorecard(seq_doc, all_balls)
+    scorecard["demoCycle"] = effective_cycle
     scorecard["inningsHighlights"] = seq_doc.get("inningsHighlights") or {}
     active_inn = scorecard["innings"][-1]
     over_completed = bool(active_inn["lastOverCompleted"]) and normalized["isLegal"]
@@ -533,11 +540,6 @@ async def execute_delivery(
 
     # If over finished (or innings ended via all out / target chased), evaluate predictions atomically
     predictions_scored = None
-    if over_completed or innings_ended:
-        predictions_scored = await evaluate_over_predictions(
-            db, match_id, current_innings, over_number
-        )
-
     serialized_ball = serialize_ball(ball_doc)
 
     # Broadcast delivery immediately over WebSocket BEFORE generating AI commentary
@@ -557,6 +559,11 @@ async def execute_delivery(
             "timestamp": now.isoformat(),
         },
     )
+
+    if over_completed or innings_ended:
+        predictions_scored = await evaluate_over_predictions(
+            db, match_id, current_innings, over_number, effective_cycle
+        )
 
     if predictions_scored and predictions_scored.get("scoredCount", 0) > 0:
         await ws_manager.broadcast_match_event(
@@ -589,6 +596,7 @@ async def execute_delivery(
                 match_id=match_id,
                 match_title=scorecard["title"],
                 innings_data=active_inn,
+                cycle=effective_cycle,
             )
         )
 

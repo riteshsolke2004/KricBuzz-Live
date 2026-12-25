@@ -285,14 +285,17 @@ async def _start_next_demo_cycle(db: AsyncIOMotorDatabase, match_doc: Dict[str, 
 async def run_demo_simulator_loop(db: AsyncIOMotorDatabase) -> None:
     """Continuously simulate deliveries on match `_id = "demo"` forever."""
     settings = get_settings()
-    interval = max(0.5, min(float(settings.demo_ball_interval_seconds), 3.0))
+    interval = max(0.5, min(float(settings.demo_ball_interval_seconds), 2.5))
     await ensure_demo_match(db)
     logger.info("Always-live demo simulator started (matchId='%s', interval=%.2fs).", DEMO_MATCH_ID, interval)
 
     rotate_bowler_next = False
+    deadline = asyncio.get_running_loop().time()
     while True:
         try:
-            await asyncio.sleep(interval)
+            clock = asyncio.get_running_loop()
+            deadline = max(clock.time(), deadline + interval)
+            await asyncio.sleep(max(0, deadline - clock.time()))
             doc = await ensure_demo_match(db)
             current_innings = int(doc.get("currentInnings", 1))
             cycle = int(doc.get("demoCycle", 1))
@@ -323,11 +326,9 @@ async def run_demo_simulator_loop(db: AsyncIOMotorDatabase) -> None:
                 if current_innings == 1:
                     target = int(inn["runs"]) + 1
                     logger.info("Demo match cycle #%d innings 1 ended (%s/%s). Target: %d", cycle, inn["runs"], inn["wickets"], target)
-                    await asyncio.sleep(interval)
                     await _transition_to_innings_2(db, doc, target)
                 else:
                     logger.info("Demo match cycle #%d completed (%s/%s). Looping to next cycle.", cycle, inn["runs"], inn["wickets"])
-                    await asyncio.sleep(interval)
                     await _start_next_demo_cycle(db, doc)
         except asyncio.CancelledError:
             logger.info("Always-live demo simulator stopped.")

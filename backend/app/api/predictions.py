@@ -1,3 +1,4 @@
+from app.services.match_lock import serialized_write
 from datetime import datetime, timezone
 from typing import Optional
 from uuid import uuid4
@@ -19,6 +20,7 @@ from app.services.match_service import (
 router = APIRouter(tags=["Predictions & Leaderboard"])
 
 
+@serialized_write
 async def _submit_prediction_core(
     db: AsyncIOMotorDatabase,
     current_user: dict,
@@ -135,9 +137,9 @@ async def get_match_predictions(
     current_user: dict = Depends(get_current_user),
     db: AsyncIOMotorDatabase = Depends(get_database),
 ):
-    await get_match_or_404(db, match_id)
+    match = await get_match_or_404(db, match_id)
     docs = (
-        await db.predictions.find({"matchId": match_id, "userId": current_user["_id"]})
+        await db.predictions.find({"matchId": match_id, "userId": current_user["_id"], "cycle": match.get("demoCycle")})
         .sort([("innings", -1), ("overNumber", -1)])
         .to_list(length=200)
     )

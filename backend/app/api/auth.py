@@ -1,3 +1,4 @@
+import asyncio
 import re
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -66,7 +67,7 @@ async def signup(
         "username": username,
         "usernameLower": username.lower(),
         "email": email_norm,
-        "passwordHash": hash_password(payload.password),
+        "passwordHash": await asyncio.to_thread(hash_password, payload.password),
         "role": "fan",  # Enforced strictly on the server
         "totalPoints": 0,
         "createdAt": now,
@@ -108,7 +109,7 @@ async def register(
         "username": username_clean,
         "usernameLower": username_lower,
         "email": email_norm,
-        "passwordHash": hash_password(payload.password),
+        "passwordHash": await asyncio.to_thread(hash_password, payload.password),
         "role": "fan",  # Always non-admin on public registration
         "totalPoints": 0,
         "createdAt": now,
@@ -134,7 +135,7 @@ async def login(
 ):
     email_norm = payload.email.lower().strip()
     user_doc = await db.users.find_one({"email": email_norm})
-    if not user_doc or not verify_password(payload.password, user_doc.get("passwordHash", "")):
+    if not user_doc or not await asyncio.to_thread(verify_password, payload.password, user_doc.get("passwordHash", "")):
         raise UnauthorizedError("Invalid email or password")
 
     token = create_access_token(

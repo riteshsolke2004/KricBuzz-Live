@@ -11,7 +11,7 @@ from app.api import ai, auth, chat, live_feed, matches, news, predictions, simul
 from app.core.config import get_settings
 from app.core.security import decode_access_token
 from app.database.mongodb import get_database, mongo
-from app.services.demo_simulator import run_demo_simulator_loop
+from app.services.demo_simulator import ensure_demo_match, run_demo_simulator_loop
 from app.services.live_sync_service import mark_live_feed_viewed, run_live_sync_loop
 from app.services.news_service import run_news_sync_loop
 from app.services.match_service import (
@@ -27,18 +27,22 @@ logging.basicConfig(
     format="%(asctime)s | %(levelname)-7s | %(name)s | %(message)s",
 )
 logger = logging.getLogger("cricketlive")
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    await mongo.connect()
     s = get_settings()
+    if s.app_env.lower() == "production" and (len(s.jwt_secret_key) < 32 or s.jwt_secret_key.startswith(("dev-", "change-", "replace-"))):
+        raise RuntimeError("Set a unique JWT_SECRET_KEY of at least 32 characters.")
+    await mongo.connect()
     await ws_manager.attach_redis_bridge(s.redis_url)
     sync_task: Optional[asyncio.Task] = None
     demo_task: Optional[asyncio.Task] = None
     if s.cricketdata_sync_enabled and s.has_cricketdata and s.data_source in ("live", "hybrid"):
         sync_task = asyncio.create_task(run_live_sync_loop(mongo.get_db()))
     if s.demo_simulator_enabled:
+        await ensure_demo_match(mongo.get_db())
         demo_task = asyncio.create_task(run_demo_simulator_loop(mongo.get_db()))
     news_task = asyncio.create_task(run_news_sync_loop(mongo.get_db()))
     try:
@@ -98,8 +102,13 @@ app.include_router(ai.router)
 app.include_router(news.router)
 
 
-@app.get("/health", tags=["Health"])
 @app.get("/api/health", tags=["Health"])
+async def contract_health():
+    await get_database().command("ping")
+    return {"status": "ok"}
+
+
+@app.get("/health", tags=["Health"])
 async def health_check():
     db_ok = False
     try:
@@ -192,3 +201,20 @@ async def match_websocket(
         user_id=user_id,
         username=username,
     )
+# Serve the production SPA and its versioned assets from the API origin.
+from pathlib import Path
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+if (dist / "index.html").is_file():
+    app.mount("/assets", StaticFiles(directory=dist / "assets"))
+    app.mount("/images", StaticFiles(directory=dist / "images"))
+
+    @app.get("/{path:path}", include_in_schema=False)
+    async def spa(path: str):
+        if path.startswith("api/"):
+            return JSONResponse({"detail": "Unknown endpoint"}, status_code=404)
+        if path in {"favicon.svg", "manifest.webmanifest", "sw.js"}:
+            return FileResponse(dist / path)
+        return FileResponse(dist / "index.html", headers={"Cache-Control": "no-cache"})

@@ -95,7 +95,7 @@ export const OverPredictionPanel: React.FC<OverPredictionPanelProps> = ({
 
         {!isAuthenticated ? (
           <Alert severity="info" action={<Button component={RouterLink} to="/login" size="small">Login</Button>}>
-            Sign in to submit over predictions and climb the CricketLive leaderboard.
+            Sign in to submit over predictions and climb the Krikbuzz Live leaderboard.
           </Alert>
         ) : !canPredict ? (
           <Alert severity="warning">

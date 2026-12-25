@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { getWebSocketBaseUrl, TOKEN_STORAGE_KEY } from '../services/api';
+import { getWebSocketBaseUrl } from '../services/api';
 import type {
   BallRecord,
   ChatMessage,
@@ -51,16 +51,17 @@ export function useMatchWebSocket({
   const [replayedCount, setReplayedCount] = useState<number>(0);
 
   const lastSeqRef = useRef<number>(initialSequence);
-  const seenSeqsRef = useRef<Set<number>>(new Set());
+  const room = useRef(matchId);
   const callbacksRef = useRef({ onBall, onCommentary, onChat, onMatchStatus, onPredictionScored, onInningsSummary });
   callbacksRef.current = { onBall, onCommentary, onChat, onMatchStatus, onPredictionScored, onInningsSummary };
 
   useEffect(() => {
-    if (initialSequence > lastSeqRef.current) {
+    if (room.current !== matchId || initialSequence > lastSeqRef.current) {
+      room.current = matchId;
       lastSeqRef.current = initialSequence;
       setLastSequence(initialSequence);
     }
-  }, [initialSequence]);
+  }, [initialSequence, matchId]);
 
   useEffect(() => {
     if (!matchId || !enabled) {
@@ -74,15 +75,12 @@ export function useMatchWebSocket({
     let pingTimer: number | null = null;
     let attempt = 0;
 
-    // Reset seen set only when matchId changes
-    seenSeqsRef.current = new Set();
+
 
     const connect = () => {
       if (disposed) return;
       const since = lastSeqRef.current;
-      const token = localStorage.getItem(TOKEN_STORAGE_KEY);
       const params = new URLSearchParams({ matchId, since: String(since) });
-      if (token) params.set('token', token);
       const url = `${getWebSocketBaseUrl()}/ws?${params.toString()}`;
 
       setStatus(attempt === 0 ? 'CONNECTING' : 'RECONNECTING');
@@ -99,6 +97,7 @@ export function useMatchWebSocket({
       };
 
       socket.onmessage = (event) => {
+        if (disposed) return;
         try {
           const msg = JSON.parse(event.data);
           const type = msg?.type;
@@ -111,12 +110,15 @@ export function useMatchWebSocket({
 
           if (type === 'ball') {
             const seq = Number(msg.seq ?? msg.sequenceNumber ?? 0);
-            if (seq > 0 && seenSeqsRef.current.has(seq)) {
+            if (seq > 0 && seq <= lastSeqRef.current) {
               // Strictly prevent duplicate delivery processing on the client
               return;
             }
             if (seq > 0) {
-              seenSeqsRef.current.add(seq);
+              if (seq !== lastSeqRef.current + 1) {
+                socket?.close();
+                return;
+              }
               if (seq > lastSeqRef.current) {
                 lastSeqRef.current = seq;
                 setLastSequence(seq);

@@ -44,7 +44,7 @@ export const AskAIPanel: React.FC<{ matchId: string; matchTitle?: string; height
     {
       id: 'welcome',
       role: 'assistant',
-      text: `Hi! I'm the CricketLive AI Assistant. Ask me anything about ${matchTitle || 'this match'} — every answer is strictly grounded in stored MongoDB match data.`,
+      text: `Ask about ${matchTitle || 'this match'}. Try the top scorer, target or last over.`,
     },
   ]);
   const [question, setQuestion] = useState('');
@@ -122,7 +122,7 @@ export const AskAIPanel: React.FC<{ matchId: string; matchTitle?: string; height
           <Stack direction="row" spacing={1} alignItems="center">
             <Sparkles size={18} color={BRAND_COLORS.greenLight} />
             <Typography variant="subtitle2" fontWeight={700}>
-              Ask CricketLive AI
+              Ask Krikbuzz Live AI
             </Typography>
           </Stack>
           <Chip

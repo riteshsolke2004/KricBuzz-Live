@@ -97,7 +97,7 @@ async def get_match_balls(
     if cycle is not None:
         query["cycle"] = cycle
     cursor = db.balls.find(query).sort("sequenceNumber", ASCENDING)
-    return await cursor.to_list(length=5000)
+    return await cursor.to_list(length=None)
 
 
 async def build_and_sync_scorecard(
@@ -245,7 +245,6 @@ async def build_and_sync_scorecard(
                 "$set": {
                     "currentScore": scorecard["currentScore"],
                     "inningsSummary": scorecard["inningsSummary"],
-                    "lastSequenceNumber": scorecard["lastSequenceNumber"],
                     "updatedAt": now,
                 }
             },
@@ -258,6 +257,7 @@ async def lock_over_predictions(
     match_id: str,
     innings: int,
     over_number: int,
+    cycle: Optional[int] = None,
 ) -> int:
     """Lock all pending predictions once the over starts."""
     res = await db.predictions.update_many(
@@ -265,6 +265,7 @@ async def lock_over_predictions(
             "matchId": match_id,
             "innings": innings,
             "overNumber": over_number,
+            "cycle": cycle,
             "status": "PENDING",
         },
         {"$set": {"status": "LOCKED"}},
@@ -277,16 +278,18 @@ async def evaluate_over_predictions(
     match_id: str,
     innings: int,
     over_number: int,
+    cycle: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
     Calculate actual runs scored in an over and atomically score every
     unscored prediction EXACTLY ONCE, updating user totalPoints atomically.
     """
     over_balls = await db.balls.find({
+        "cycle": cycle,
         "matchId": match_id,
         "innings": innings,
         "overNumber": over_number,
-    }).to_list(length=100)
+    }).to_list(length=None)
 
     if not over_balls:
         return {"innings": innings, "overNumber": over_number, "actualRuns": 0, "scoredCount": 0}
@@ -296,11 +299,12 @@ async def evaluate_over_predictions(
 
     # Fetch candidate predictions
     candidates = await db.predictions.find({
+        "cycle": cycle,
         "matchId": match_id,
         "innings": innings,
         "overNumber": over_number,
         "status": {"$in": ["PENDING", "LOCKED"]},
-    }).to_list(length=5000)
+    }).to_list(length=None)
 
     scored_count = 0
     for pred in candidates:
@@ -342,6 +346,7 @@ def serialize_ball(ball: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "id": str(ball["_id"]),
         "matchId": ball["matchId"],
+        "cycle": ball.get("cycle"),
         "seq": int(ball["sequenceNumber"]),
         "sequenceNumber": int(ball["sequenceNumber"]),
         "innings": int(ball["innings"]),

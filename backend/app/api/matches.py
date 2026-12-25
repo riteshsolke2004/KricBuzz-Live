@@ -205,11 +205,12 @@ async def get_scorecard(match_id: str, db: AsyncIOMotorDatabase = Depends(get_da
 async def get_balls(
     match_id: str,
     since: int = Query(default=0, ge=0),
+    active: bool = False,
     innings: Optional[int] = Query(default=None, ge=1, le=2),
     db: AsyncIOMotorDatabase = Depends(get_database),
 ):
-    await get_match_or_404(db, match_id)
-    balls = await get_match_balls(db, match_id, since_seq=since, innings=innings)
+    doc = await get_match_or_404(db, match_id)
+    balls = await get_match_balls(db, match_id, since_seq=since, innings=innings, cycle=doc.get("demoCycle") if active else None)
     return {"balls": [serialize_ball(b) for b in balls]}
 
 
@@ -222,6 +223,9 @@ async def get_innings_summary(
     return {
         "matchId": match_id,
         "summaries": doc.get("inningsHighlights") or {},
+        "previousRound": await db.highlights.find(
+            {"matchId": match_id, "cycle": doc["demoCycle"] - 1}, {"_id": 0}
+        ).sort("innings", 1).to_list(length=2) if doc.get("demoCycle") else [],
     }
 
 

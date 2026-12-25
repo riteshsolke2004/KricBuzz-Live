@@ -26,3 +26,6 @@ Thumbs.db
 # Local MongoDB test data
 .mongodb-data/
 *.log
+
+# Local submission bundle
+Krikbuzz-Live.zip

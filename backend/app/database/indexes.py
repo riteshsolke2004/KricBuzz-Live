@@ -22,6 +22,7 @@ async def ensure_indexes(db: AsyncIOMotorDatabase) -> None:
     ])
 
     await db.balls.create_indexes([
+        IndexModel([("matchId", 1), ("cycle", 1), ("sequenceNumber", 1)]),
         IndexModel(
             [("matchId", ASCENDING), ("sequenceNumber", ASCENDING)],
             unique=True,
@@ -49,12 +50,13 @@ async def ensure_indexes(db: AsyncIOMotorDatabase) -> None:
         IndexModel(
             [
                 ("userId", ASCENDING),
+                ("cycle", ASCENDING),
                 ("matchId", ASCENDING),
                 ("innings", ASCENDING),
                 ("overNumber", ASCENDING),
             ],
             unique=True,
-            name="uq_predictions_user_over",
+            name="uq_predictions_cycle_over",
         ),
         IndexModel(
             [("matchId", ASCENDING), ("innings", ASCENDING), ("overNumber", ASCENDING), ("status", ASCENDING)],
@@ -62,6 +64,10 @@ async def ensure_indexes(db: AsyncIOMotorDatabase) -> None:
         ),
         IndexModel([("userId", ASCENDING), ("createdAt", DESCENDING)], name="idx_predictions_user_created"),
     ])
+
+    # Install the replacement constraint before removing the legacy, stricter one.
+    if "uq_predictions_user_over" in await db.predictions.index_information():
+        await db.predictions.drop_index("uq_predictions_user_over")
 
     await db.chats.create_indexes([
         IndexModel([("matchId", ASCENDING), ("createdAt", DESCENDING)], name="idx_chats_match_created"),

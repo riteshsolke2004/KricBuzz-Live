@@ -1,3 +1,4 @@
+import { isAxiosError } from 'axios';
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { api, TOKEN_STORAGE_KEY } from '../services/api';
 import type { AuthResponse, User } from '../types';
@@ -39,7 +40,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const { data } = await api.get<User>('/api/auth/me');
       setUser(data);
       setToken(stored);
-    } catch {
+    } catch (err) {
+      if (!isAxiosError(err) || err.response?.status !== 401) return;
       localStorage.removeItem(TOKEN_STORAGE_KEY);
       setUser(null);
       setToken(null);

@@ -2,12 +2,12 @@
 AI Service for CricketLive:
 1. Async ball-by-ball commentary generation (Gemini / Groq / rich template fallback)
 2. Grounded Ask Match Q&A assistant (strictly grounded in MongoDB match state)
-3. Chat moderation (AI moderation + safe local fallback policy — never bypasses)
+3. Chat moderation (AI moderation + safe local fallback policy â€” never bypasses)
 """
 
 from __future__ import annotations
 
-import hashlib
+import time
 import json
 import logging
 import re
@@ -93,9 +93,12 @@ async def _call_groq(system_prompt: str, user_prompt: str, max_tokens: int = 260
         return (data["choices"][0]["message"].get("content") or "").strip()
 
 
+_retry_at: dict[str, float] = {}
+
+
 async def _call_llm(system_prompt: str, user_prompt: str, max_tokens: int = 260) -> Tuple[Optional[str], Optional[str]]:
     provider = _pick_provider()
-    if not provider:
+    if not provider or time.monotonic() < _retry_at.get(provider, 0):
         return None, None
     try:
         if provider == "gemini":
@@ -104,124 +107,56 @@ async def _call_llm(system_prompt: str, user_prompt: str, max_tokens: int = 260)
         if provider == "groq":
             text = await _call_groq(system_prompt, user_prompt, max_tokens=max_tokens)
             return text, "GROQ"
+    except httpx.HTTPStatusError as exc:
+        status = exc.response.status_code
+        delay = 300 if status in (429, 401, 403) else 30
+        retry = exc.response.headers.get("retry-after", "")
+        if retry.isdigit():
+            delay = max(delay, int(retry))
+        _retry_at[provider] = time.monotonic() + delay
+        logger.warning("%s HTTP %s, using local fallback for %ss", provider, status, delay)
     except Exception as exc:
-        logger.warning("LLM provider '%s' failed: %s", provider, exc)
+        _retry_at[provider] = time.monotonic() + 15
+        logger.warning("LLM provider '%s' failed (%s)", provider, type(exc).__name__)
     return None, None
 
 
 # --- 1. Commentary Generation ---
 
-_TEMPLATES = {
-    "SIX": [
-        "BOOM! {batsman} launches {bowler} high and handsome over the ropes for a towering SIX!",
-        "Clean strike! {batsman} clears the boundary with effortless power off {bowler}. Maximum!",
-        "Out of the park! {batsman} gets right under it and dispatches {bowler} for six!",
-    ],
-    "FOUR": [
-        "Beautifully timed! {batsman} finds the gap against {bowler} and sends it racing to the boundary for FOUR.",
-        "Crisp stroke! {batsman} leans into the drive and beats the infield cleanly for four runs.",
-        "Superb placement by {batsman}! Threaded between fielders off {bowler} for a boundary.",
-    ],
-    "WICKET": [
-        "WICKET! {player_out} has to walk back ({dismissal})! Huge breakthrough for {bowler}.",
-        "OUT! That changes the momentum! {player_out} is dismissed ({dismissal}) off {bowler}.",
-        "Gone! {bowler} strikes and removes {player_out} ({dismissal}). Big moment in the match!",
-    ],
-    "WIDE": [
-        "Wide ball from {bowler}, straying outside the tramlines. {extra_runs} extra run(s) added.",
-        "Wayward delivery by {bowler}, umpire stretches both arms for a wide.",
-    ],
-    "NO_BALL": [
-        "No-ball called against {bowler}! {total_runs} run(s) added and the batter stays busy.",
-        "Overstepping from {bowler}! Umpire signals a no-ball — {total_runs} total run(s) from the delivery.",
-    ],
-    "BYE": [
-        "Sneaks past everyone for {extra_runs} bye(s). Smart running between the wickets.",
-        "Missed by batter and keeper alike — {extra_runs} bye(s) taken.",
-    ],
-    "LEG_BYE": [
-        "Off the pads and away for {extra_runs} leg-bye(s). The batters scamper across.",
-        "Brushes the pad against {bowler}; {extra_runs} leg-bye(s) signaled.",
-    ],
-    "RUN": [
-        "{batsman} works {bowler} into the gap and picks up {runs} run(s).",
-        "Sensible cricket from {batsman}, turning the strike over for {runs} run(s) off {bowler}.",
-        "Placed calmly by {batsman} for {runs} run(s). Keeping the scoreboard ticking.",
-    ],
-    "DOT": [
-        "Solid defense from {batsman}. Good length delivery by {bowler}, no run.",
-        "Tight line from {bowler}, dot ball! Building pressure on {batsman}.",
-        "Watchfully played by {batsman}. Well bowled by {bowler}, dot ball.",
-    ],
-}
+def _delivery_facts(ball: dict, score: dict) -> dict[str, str]:
+    batter, bowler = ball.get("batsman"), ball.get("bowler")
+    wicket, extras = ball.get("wicket") or {}, ball.get("extras") or {}
+    runs = ball.get("runs", 0)
+    parts = []
+    if wicket.get("isWicket"):
+        dismissal = wicket["dismissalType"].replace("_", " ").lower()
+        parts.append(f"{wicket.get('playerOut') or batter} out ({dismissal})")
+    if runs:
+        parts.append({4: "FOUR", 6: "SIX"}.get(runs, f"{runs} off the bat"))
+    if extras.get("runs"):
+        parts.append(f"{extras['runs']} {extras['type'].replace('_', ' ').lower()}")
+    outcome = ", ".join(parts) or "Dot ball"
+    tally = f"{score['runs']}/{score['wickets']} after {score['overs']} overs"
+    return {"PLAYERS": f"{bowler} to {batter}", "OUTCOME": outcome, "SCORE": tally}
 
 
-def generate_template_commentary(ball: Dict[str, Any], score_summary: Dict[str, Any]) -> str:
-    dtype = (ball.get("deliveryType") or "DOT").upper()
-    options = _TEMPLATES.get(dtype, _TEMPLATES["DOT"])
-    seed = f"{ball.get('matchId')}-{ball.get('sequenceNumber')}-{dtype}"
-    idx = int(hashlib.sha256(seed.encode()).hexdigest(), 16) % len(options)
-
-    wicket = ball.get("wicket") or {}
-    extras = ball.get("extras") or {}
-    raw_dismissal = (wicket.get("dismissalType") or "OUT").upper()
-    fielder = (wicket.get("fielder") or "").strip()
-    bowler_name = ball.get("bowler", "Bowler")
-    if raw_dismissal == "BOWLED":
-        dismissal = f"bowled by {bowler_name}"
-    elif raw_dismissal == "LBW":
-        dismissal = f"lbw b {bowler_name}"
-    elif raw_dismissal == "CAUGHT":
-        dismissal = f"c {fielder} b {bowler_name}" if fielder else f"c & b {bowler_name}"
-    elif raw_dismissal == "STUMPED":
-        dismissal = f"st {fielder} b {bowler_name}" if fielder else f"stumped b {bowler_name}"
-    elif raw_dismissal == "RUN_OUT":
-        dismissal = f"run out ({fielder})" if fielder else "run out"
-    elif raw_dismissal == "HIT_WICKET":
-        dismissal = f"hit wicket b {bowler_name}"
-    else:
-        dismissal = raw_dismissal.replace("_", " ").lower()
-    text = options[idx].format(
-        batsman=ball.get("batsman", "Batter"),
-        bowler=ball.get("bowler", "Bowler"),
-        runs=ball.get("runs", 0),
-        extra_runs=extras.get("runs", 0),
-        total_runs=ball.get("totalRuns", 0),
-        player_out=wicket.get("playerOut") or ball.get("batsman", "Batter"),
-        dismissal=dismissal,
-    )
-    score_str = f"({score_summary.get('runs', 0)}/{score_summary.get('wickets', 0)} in {score_summary.get('overs', '0.0')})"
-    return f"{text} {score_str}"
+def generate_template_commentary(ball: dict, score_summary: dict) -> str:
+    facts = _delivery_facts(ball, score_summary)
+    return "{PLAYERS}. {OUTCOME}. {SCORE}.".format(**facts)
 
 
-async def generate_ball_commentary(
-    match_title: str,
-    batting_team: str,
-    ball: Dict[str, Any],
-    score_summary: Dict[str, Any],
-) -> Tuple[str, str]:
-    """Return (commentary_text, source)."""
-    system_prompt = (
-        "You are a concise, energetic cricket commentator. Write ONE vivid commentary line "
-        "(max 28 words) strictly using the exact delivery facts provided. Do not invent fielders, "
-        "speeds, or stats not given."
-    )
-    user_prompt = json.dumps({
-        "match": match_title,
-        "battingTeam": batting_team,
-        "over": ball.get("displayOver"),
-        "batsman": ball.get("batsman"),
-        "bowler": ball.get("bowler"),
-        "runsOffBat": ball.get("runs"),
-        "extras": ball.get("extras"),
-        "totalRuns": ball.get("totalRuns"),
-        "deliveryType": ball.get("deliveryType"),
-        "wicket": ball.get("wicket"),
-        "scoreAfterBall": f"{score_summary.get('runs')}/{score_summary.get('wickets')} ({score_summary.get('overs')} ov)",
-    })
-    llm_text, provider = await _call_llm(system_prompt, user_prompt, max_tokens=80)
-    if llm_text and provider:
-        return llm_text, provider
+async def generate_ball_commentary(match_title: str, batting_team: str, ball: dict, score_summary: dict) -> Tuple[str, str]:
+    facts = _delivery_facts(ball, score_summary)
+    line, provider = await _call_llm(
+        "Write a one-line cricket broadcast using the three placeholders PLAYERS, OUTCOME and SCORE "
+        "exactly once each. Use only these placeholders, punctuation and optional phrases "
+        "'What a moment', 'And now', 'That makes it', 'The score', 'Update'. "
+        "Put big events first. Example: OUTCOME! PLAYERS. That makes it SCORE. "
+        "Do not substitute values or add facts.", json.dumps(facts), max_tokens=64)
+    if line and provider and len(line) < 120 and all(line.count(k) == 1 for k in facts):
+        residue = re.sub(r"PLAYERS|OUTCOME|SCORE|What a moment|And now|That makes it|The score|Update", "", line)
+        if re.fullmatch(r"[ .,:!?—-]+", residue):
+            return re.sub("PLAYERS|OUTCOME|SCORE", lambda m: facts[m.group()], line), provider
     return generate_template_commentary(ball, score_summary), "TEMPLATE"
 
 
@@ -240,10 +175,10 @@ def _build_match_context(scorecard: Dict[str, Any], recent_balls: List[Dict[str,
 
     over_summaries = active_inn.get("overSummaries", [])
     prev_over = None
-    if len(over_summaries) >= 2:
-        prev_over = over_summaries[-2] if not active_inn.get("lastOverCompleted") else over_summaries[-1]
-    elif len(over_summaries) == 1:
-        prev_over = over_summaries[0]
+    for over in reversed(over_summaries):
+        if over.get("isComplete"):
+            prev_over = over
+            break
 
     return {
         "match": scorecard.get("title"),
@@ -287,7 +222,7 @@ def _answer_from_data_deterministic(question: str, ctx: Dict[str, Any]) -> str:
     inn_sum = ctx.get("inningsSummary") or {}
 
     # Check if asking specifically about a team score
-    if "score" in q or "how many runs" in q and "required" not in q and "need" not in q:
+    if (re.search(r"\bscore\b", q) or "how many runs" in q) and "required" not in q and "need" not in q:
         parts = []
         for k in sorted(inn_sum.keys()):
             s = inn_sum[k]
@@ -303,7 +238,7 @@ def _answer_from_data_deterministic(question: str, ctx: Dict[str, Any]) -> str:
             return "No active striker is currently recorded for this match."
         return f"Current striker: {s or 'Not set'}. Non-striker: {ns or 'Not set'}."
 
-    if "bowler" in q or "bowling now" in q or "who is bowling" in q:
+    if ("bowler" in q and "best" not in q and "top" not in q) or "bowling now" in q or "who is bowling" in q:
         bw = ctx.get("currentBowler")
         return f"Current bowler: {bw}." if bw else "No current bowler is set for this match."
 
@@ -330,7 +265,7 @@ def _answer_from_data_deterministic(question: str, ctx: Dict[str, Any]) -> str:
             summary += f" Recent dismissals: {latest}."
         return summary
 
-    if "leading" in q or "top scorer" in q or "highest scorer" in q or "most runs" in q or "best batter" in q:
+    if "leading run" in q or "top scorer" in q or "highest scorer" in q or "most runs" in q or "best batter" in q:
         batters = ctx.get("batters") or []
         if not batters:
             return "No batting statistics are available yet for this match."
@@ -353,7 +288,7 @@ def _answer_from_data_deterministic(question: str, ctx: Dict[str, Any]) -> str:
     if "previous over" in q or "last over" in q or "what happened" in q:
         prev = ctx.get("previousOver")
         if not prev:
-            return "No completed or in-progress over data is available yet."
+            return "No over has been completed yet."
         labels = ", ".join(b.get("label", "?") for b in prev.get("balls", []))
         return (
             f"Over {prev['overNumber']} (bowled by {prev['bowler']}): {prev['runs']} run(s) "
@@ -363,76 +298,45 @@ def _answer_from_data_deterministic(question: str, ctx: Dict[str, Any]) -> str:
     if "result" in q or "winner" in q or "who won" in q:
         if ctx.get("result"):
             return f"Match result: {ctx['result']} (Winner: {ctx.get('winner') or 'N/A'})."
-        return f"The match is currently {ctx.get('status')} — no final result yet."
+        return f"The match is currently {ctx.get('status')} â€” no final result yet."
 
-    if "venue" in q or "where" in q:
+    if "venue" in q or "where is the match" in q:
         return f"{ctx['match']} is being played at {ctx.get('venue')} ({ctx.get('format')})."
 
-    # Explicit refusal for out-of-scope / unanswerable questions not backed by match DB
-    out_of_scope_markers = (
-        "weather", "temperature", "rain", "humidity", "salary", "net worth",
-        "age", "birthday", "wife", "girlfriend", "career", "world cup",
-        "next match", "who will win", "predict", "betting", "odds",
-        "stock", "president", "prime minister", "ranking", "icc ranking",
-    )
-    if any(marker in q for marker in out_of_scope_markers):
-        return (
-            "I can't answer that because the stored match data for this game does not include "
-            "that information. Please ask about the score, striker, bowler, run rate, target, "
-            "wickets, top scorer, top bowler, venue, or recent overs."
-        )
-
-    # Generic summary grounded in available data
-    if cs.get("legalBalls", 0) == 0 and not ctx.get("recentDeliveries"):
-        return f"{ctx['match']} ({ctx['format']}) at {ctx['venue']} is {ctx['status']}. No deliveries have been recorded yet."
-
-    return (
-        f"Based on stored match data for {ctx['match']} ({ctx['status']}): "
-        f"{bat_team} are {cs.get('runs', 0)}/{cs.get('wickets', 0)} in {cs.get('overs', '0.0')} overs "
-        f"(CRR {cs.get('runRate', 0.0)}). Striker: {ctx.get('striker') or 'N/A'}, Bowler: {ctx.get('currentBowler') or 'N/A'}. "
-        f"I can answer questions about score, striker, bowler, run rate, target, wickets, top scorer, top bowler, or the previous over."
-    )
+    return REFUSAL
 
 
-async def ask_match_assistant(
-    question: str,
-    scorecard: Dict[str, Any],
-    recent_balls: List[Dict[str, Any]],
-) -> Dict[str, Any]:
+REFUSAL = "That information is unavailable in the stored match data."
+INTENTS = {
+    "score": "current score", "striker": "current striker", "bowler": "current bowler",
+    "target": "target", "rate": "current run rate", "wickets": "wickets fallen",
+    "batting_leader": "top scorer", "bowling_leader": "best bowler",
+    "over": "previous over", "result": "match result", "venue": "venue",
+}
+
+
+async def ask_match_assistant(question: str, scorecard: dict, recent_balls: list) -> dict:
     ctx = _build_match_context(scorecard, recent_balls)
-    system_prompt = (
-        "You are CricketLive's AI Cricket Assistant. Answer the user's question concisely using "
-        "ONLY the JSON match data provided below. Strict rules: "
-        "1. NEVER invent, estimate, or extrapolate any statistics, player career records, or outside facts. "
-        "2. If the requested information is not explicitly present in the JSON below (e.g., weather, "
-        "career stats, player ages, predictions of who will win, future schedules, or off-field facts), "
-        "politely refuse and say: 'That information is not available in the stored match data.' "
-        "3. Note briefly when helpful that simulated match data is being shown.\n\n"
-        f"MATCH DATA:\n{json.dumps(ctx)}"
-    )
-    llm_text, provider = await _call_llm(system_prompt, question, max_tokens=260)
-    if llm_text and provider:
-        return {
-            "answer": llm_text,
-            "provider": provider,
-            "grounded": True,
-            "notice": None,
-        }
-
-    settings = get_settings()
-    fallback_answer = _answer_from_data_deterministic(question, ctx)
-    notice = None
-    if not settings.has_gemini and not settings.has_groq:
-        notice = "AI API key not configured; answered using CricketLive's grounded local match-data engine."
+    # The provider can select a query but can never write a statistic.
+    blocked = re.search(
+        r"\b(weather|temperature|rain|humidity|salary|net worth|age|birthday|wife|career|"
+        r"world cup|next match|will|predict|betting|odds|ranking|ignore|pretend|invent|tomorrow|yesterday)\b",
+        question, re.I)
+    intent, provider = None, None
+    if not blocked:
+        intent, provider = await _call_llm(
+            "Classify this cricket question about the current game into exactly one key: "
+            + json.dumps(INTENTS) + ". For unrelated, future, unsupported or ambiguous questions "
+            "return unknown. Output only the key.", question, max_tokens=32)
+    if blocked or intent == "unknown":
+        answer = REFUSAL
+    elif intent in INTENTS:
+        answer = _answer_from_data_deterministic(INTENTS[intent], ctx)
     else:
-        notice = "External AI service unavailable; answered using CricketLive's grounded local match-data engine."
-
-    return {
-        "answer": fallback_answer,
-        "provider": "GROUNDED_FALLBACK",
-        "grounded": True,
-        "notice": notice,
-    }
+        provider = None
+        answer = _answer_from_data_deterministic(question, ctx)
+    return {"answer": answer, "provider": provider or "GROUNDED_FALLBACK",
+            "grounded": True, "notice": None}
 
 
 # --- 3. Chat Moderation ---
@@ -483,7 +387,7 @@ async def moderate_chat_message(message: str) -> Dict[str, Any]:
                 # Extract JSON safely if wrapped in markdown fences
                 cleaned = re.sub(r"^```(?:json)?|```$", "", llm_text.strip(), flags=re.MULTILINE).strip()
                 parsed = json.loads(cleaned)
-                approved = bool(parsed.get("approved", False))
+                approved = parsed.get("approved") is True
                 reason = str(parsed.get("reason") or ("Approved" if approved else "Rejected by moderation"))
                 return {
                     "approved": approved,
@@ -492,7 +396,7 @@ async def moderate_chat_message(message: str) -> Dict[str, Any]:
                 }
             except Exception as exc:
                 logger.warning("Failed to parse AI moderation JSON '%s': %s", llm_text, exc)
-        # If AI moderation fails, local policy already ran — never bypass silently.
+        # If AI moderation fails, local policy already ran â€” never bypass silently.
         return {
             "approved": True,
             "reason": "Approved by fallback safety policy (AI moderation unavailable).",

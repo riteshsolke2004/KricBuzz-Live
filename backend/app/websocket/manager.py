@@ -25,6 +25,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Awaitable, Dict, List, Optional, Set
 
 from fastapi import WebSocket
+from fastapi.encoders import jsonable_encoder
 
 from app.websocket.redis_bridge import RedisPubSubBridge
 
@@ -154,6 +155,7 @@ class WebSocketManager:
         await hub.broadcast(event)
 
     async def broadcast_match_event(self, match_id: str, event: Dict[str, Any]) -> None:
+        event = jsonable_encoder(event)
         await self._broadcast_local_only(match_id, event)
         if self._redis_bridge and self._redis_bridge.enabled:
             await self._redis_bridge.publish(match_id, event)

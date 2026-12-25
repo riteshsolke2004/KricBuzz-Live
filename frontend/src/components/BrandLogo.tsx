@@ -7,7 +7,7 @@ interface BrandMarkProps {
 }
 
 /**
- * Custom CricketLive geometric emblem:
+ * Custom Krikbuzz Live geometric emblem:
  * Rounded dark-navy broadcast badge featuring stumps, glowing emerald bails,
  * motion trail, stitched crimson cricket ball, and live pulse indicator.
  */
@@ -78,13 +78,14 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
         variant="h6"
         sx={{
           lineHeight: 1.0,
-          fontSize: size >= 40 ? '1.22rem' : '1.12rem',
+          fontSize: { xs: '0.98rem', sm: size >= 40 ? '1.22rem' : '1.12rem' },
+          whiteSpace: 'nowrap',
           fontWeight: 800,
           color: darkText ? BRAND_COLORS.navy : '#FFFFFF',
           letterSpacing: '-0.03em',
         }}
       >
-        Cricket
+        Krikbuzz{' '}
         <Box component="span" sx={{ color: darkText ? BRAND_COLORS.green : BRAND_COLORS.greenGlow }}>
           Live
         </Box>

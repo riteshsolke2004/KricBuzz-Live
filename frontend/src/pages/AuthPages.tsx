@@ -120,7 +120,7 @@ export const LoginPage: React.FC = () => {
     try {
       const user = await login(email.trim(), password);
       notify(`Welcome back, ${user.username}!`, 'success');
-      navigate(user.role === 'ADMIN' && from === '/home' ? '/admin' : from, { replace: true });
+      navigate(user.role.toUpperCase() === 'ADMIN' && from === '/home' ? '/admin' : from, { replace: true });
     } catch (err) {
       setError(extractErrorMessage(err, 'Invalid email or password.'));
     } finally {
@@ -152,7 +152,7 @@ export const LoginPage: React.FC = () => {
                 Sign In
               </Typography>
               <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-                Access your CricketLive account to predict overs and chat live.
+                Access your Krikbuzz Live account to predict overs and chat live.
               </Typography>
 
               {error && (
@@ -207,7 +207,7 @@ export const LoginPage: React.FC = () => {
               </Stack>
 
               <Typography variant="body2" color="text.secondary" align="center" sx={{ mt: 3 }}>
-                New to CricketLive?{' '}
+                New to Krikbuzz Live?{' '}
                 <RouterLink to="/signup" style={{ color: BRAND_COLORS.green, fontWeight: 700, textDecoration: 'none' }}>
                   Create an account
                 </RouterLink>
@@ -296,7 +296,7 @@ export const SignupPage: React.FC = () => {
                 Create Account
               </Typography>
               <Typography variant="body2" color="text.secondary" sx={{ mb: 2.5 }}>
-                Start predicting overs and climbing the CricketLive leaderboard.
+                Start predicting overs and climbing the Krikbuzz Live leaderboard.
               </Typography>
 
               {error && (
@@ -437,7 +437,7 @@ export const ProfilePage: React.FC = () => {
             <Box>
               <Stack direction="row" spacing={1} alignItems="center">
                 <Typography variant="h5" fontWeight={800}>{user.fullName}</Typography>
-                <Chip size="small" label={user.role} color={user.role === 'ADMIN' ? 'warning' : 'primary'} />
+                <Chip size="small" label={user.role} color={user.role.toUpperCase() === 'ADMIN' ? 'warning' : 'primary'} />
               </Stack>
               <Typography variant="body2" color="text.secondary">
                 @{user.username} • {user.email}
