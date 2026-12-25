@@ -211,10 +211,14 @@ if (dist / "index.html").is_file():
     app.mount("/assets", StaticFiles(directory=dist / "assets"))
     app.mount("/images", StaticFiles(directory=dist / "images"))
 
-    @app.get("/{path:path}", include_in_schema=False)
+    @app.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
     async def spa(path: str):
         if path.startswith("api/"):
             return JSONResponse({"detail": "Unknown endpoint"}, status_code=404)
         if path in {"favicon.svg", "manifest.webmanifest", "sw.js"}:
             return FileResponse(dist / path)
         return FileResponse(dist / "index.html", headers={"Cache-Control": "no-cache"})
+else:
+    @app.api_route("/", methods=["GET", "HEAD"], tags=["Health"])
+    async def root_status():
+        return {"status": "ok", "service": "CricketLive API", "health": "/api/health"}

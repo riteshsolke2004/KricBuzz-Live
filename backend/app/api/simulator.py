@@ -18,7 +18,11 @@ from app.schemas import (
     SimulateBallRequest,
     StartMatchRequest,
 )
-from app.services.ai_service import generate_ball_commentary, generate_innings_summary
+from app.services.ai_service import (
+    generate_ball_commentary,
+    generate_innings_summary,
+    generate_template_commentary,
+)
 from app.services.cricket_engine import (
     compute_next_ball_position,
     normalize_delivery,
@@ -58,12 +62,16 @@ async def _async_generate_and_broadcast_commentary(
 ) -> None:
     """Generate AI commentary asynchronously without blocking scoring or WebSocket delivery."""
     try:
-        text, source = await generate_ball_commentary(
-            match_title=match_title,
-            batting_team=batting_team,
-            ball=ball_doc,
-            score_summary=score_summary,
-        )
+        # Keep the always-live 2.5s demo match on instant templates so it doesn't exhaust free LLM quotas.
+        if match_id == "demo":
+            text, source = generate_template_commentary(ball_doc, score_summary), "TEMPLATE"
+        else:
+            text, source = await generate_ball_commentary(
+                match_title=match_title,
+                batting_team=batting_team,
+                ball=ball_doc,
+                score_summary=score_summary,
+            )
         comm_doc = {
             "_id": uuid4().hex,
             "matchId": match_id,
