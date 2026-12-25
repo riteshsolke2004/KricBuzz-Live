@@ -247,8 +247,4 @@ npm.cmd run build
 
 ---
 
-<div align="center">
 
-Built with ❤️ by **[Ritesh Solke](https://github.com/riteshsolke2004)** · ⭐ Star the repo if you found it useful!
-
-</div>
