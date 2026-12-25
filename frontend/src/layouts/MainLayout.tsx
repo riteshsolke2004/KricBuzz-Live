@@ -127,15 +127,15 @@ export const MainLayout: React.FC = () => {
                       position: 'relative',
                       '&::after': active
                         ? {
-                            content: '""',
-                            position: 'absolute',
-                            bottom: 2,
-                            left: 14,
-                            right: 14,
-                            height: 2,
-                            borderRadius: 99,
-                            bgcolor: BRAND_COLORS.greenGlow,
-                          }
+                          content: '""',
+                          position: 'absolute',
+                          bottom: 2,
+                          left: 14,
+                          right: 14,
+                          height: 2,
+                          borderRadius: 99,
+                          bgcolor: BRAND_COLORS.greenGlow,
+                        }
                         : undefined,
                       '&:hover': { bgcolor: 'rgba(255,255,255,0.08)', color: '#FFF' },
                     }}
@@ -187,8 +187,9 @@ export const MainLayout: React.FC = () => {
                     bgcolor: 'rgba(255,255,255,0.08)',
                     border: '1px solid rgba(255,255,255,0.1)',
                     borderRadius: 3,
-                    pl: 0.75,
-                    pr: 1.5,
+                    minWidth: 0,
+                    pl: { xs: 0.5, sm: 0.75 },
+                    pr: { xs: 0.5, sm: 1.5 },
                     py: 0.5,
                     '&:hover': { bgcolor: 'rgba(255,255,255,0.14)' },
                   }}
@@ -201,7 +202,7 @@ export const MainLayout: React.FC = () => {
                       color: BRAND_COLORS.navyDark,
                       fontWeight: 800,
                       fontSize: '0.78rem',
-                      mr: 1,
+                      mr: { xs: 0, sm: 1 },
                     }}
                   >
                     {user.username.charAt(0).toUpperCase()}
@@ -282,46 +283,46 @@ export const MainLayout: React.FC = () => {
       {/* Mobile Drawer (only for authenticated users) */}
       {isAuthenticated && (
         <Drawer open={drawerOpen} onClose={() => setDrawerOpen(false)}>
-        <Box sx={{ width: 280, p: 2 }} role="presentation" onClick={() => setDrawerOpen(false)}>
-          <Box sx={{ mb: 1.5 }}>
-            <BrandLogo size={34} darkText showSubtitle={false} />
-          </Box>
-          <Divider sx={{ mb: 1 }} />
-          <List>
-            {NAV_ITEMS.map((item) => (
-              <ListItemButton
-                key={item.path}
-                component={RouterLink}
-                to={item.path}
-                selected={location.pathname === item.path}
-                sx={{ borderRadius: 2, mb: 0.5 }}
-              >
-                <ListItemIcon sx={{ minWidth: 36 }}>{item.icon}</ListItemIcon>
-                <ListItemText primary={item.label} />
-              </ListItemButton>
-            ))}
-            {isAdmin && (
-              <ListItemButton component={RouterLink} to="/admin" selected={location.pathname.startsWith('/admin')} sx={{ borderRadius: 2 }}>
-                <ListItemIcon sx={{ minWidth: 36 }}><ShieldCheck size={18} /></ListItemIcon>
-                <ListItemText primary="Admin Console" />
-              </ListItemButton>
+          <Box sx={{ width: 280, maxWidth: '82vw', p: 2 }} role="presentation" onClick={() => setDrawerOpen(false)}>
+            <Box sx={{ mb: 1.5 }}>
+              <BrandLogo size={34} darkText showSubtitle={false} />
+            </Box>
+            <Divider sx={{ mb: 1 }} />
+            <List>
+              {NAV_ITEMS.map((item) => (
+                <ListItemButton
+                  key={item.path}
+                  component={RouterLink}
+                  to={item.path}
+                  selected={location.pathname === item.path}
+                  sx={{ borderRadius: 2, mb: 0.5 }}
+                >
+                  <ListItemIcon sx={{ minWidth: 36 }}>{item.icon}</ListItemIcon>
+                  <ListItemText primary={item.label} />
+                </ListItemButton>
+              ))}
+              {isAdmin && (
+                <ListItemButton component={RouterLink} to="/admin" selected={location.pathname.startsWith('/admin')} sx={{ borderRadius: 2 }}>
+                  <ListItemIcon sx={{ minWidth: 36 }}><ShieldCheck size={18} /></ListItemIcon>
+                  <ListItemText primary="Admin Console" />
+                </ListItemButton>
+              )}
+            </List>
+            {!isAuthenticated && (
+              <>
+                <Divider sx={{ my: 1.5 }} />
+                <Stack spacing={1}>
+                  <Button component={RouterLink} to="/login" variant="outlined" fullWidth>
+                    Login
+                  </Button>
+                  <Button component={RouterLink} to="/signup" variant="contained" color="primary" fullWidth>
+                    Sign Up
+                  </Button>
+                </Stack>
+              </>
             )}
-          </List>
-          {!isAuthenticated && (
-            <>
-              <Divider sx={{ my: 1.5 }} />
-              <Stack spacing={1}>
-                <Button component={RouterLink} to="/login" variant="outlined" fullWidth>
-                  Login
-                </Button>
-                <Button component={RouterLink} to="/signup" variant="contained" color="primary" fullWidth>
-                  Sign Up
-                </Button>
-              </Stack>
-            </>
-          )}
-        </Box>
-      </Drawer>
+          </Box>
+        </Drawer>
       )}
 
       {/* Main Content */}

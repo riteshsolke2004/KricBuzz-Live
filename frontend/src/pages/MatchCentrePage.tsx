@@ -329,7 +329,7 @@ export const MatchCentrePage: React.FC = () => {
   }[wsStatus];
 
   return (
-    <Stack spacing={3}>
+    <Stack spacing={3} sx={{ pb: { xs: 9, lg: 0 } }}>
       {cached && <Alert severity="warning">Offline scorecard from your last visit. Reconnecting…</Alert>}
       <Box role="status" sx={{ position: 'absolute', width: '1px', height: '1px', clipPath: 'inset(50%)', overflow: 'hidden' }}>
         {scorecard.battingTeam} {cs.runs} for {cs.wickets} after {cs.overs} overs

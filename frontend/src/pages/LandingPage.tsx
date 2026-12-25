@@ -430,7 +430,7 @@ export const LandingPage: React.FC = () => {
                 Featured Match Centres
               </Typography>
             </Box>
-            <Button component={RouterLink} to="/home" endIcon={<ArrowRight size={16} />} variant="outlined">
+            <Button component={RouterLink} to="/home" endIcon={<ArrowRight size={16} />} variant="outlined" sx={{ alignSelf: { xs: 'flex-start', sm: 'auto' } }}>
               View All Matches
             </Button>
           </Stack>
@@ -568,14 +568,14 @@ export const LandingPage: React.FC = () => {
             Jump straight into the live Match Centre to track scores, read ball-by-ball commentary,
             inspect full squads, and test your prediction streak.
           </Typography>
-          <Stack direction="row" spacing={1.75} justifyContent="center" flexWrap="wrap" useFlexGap>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.75} justifyContent="center" flexWrap="wrap" useFlexGap>
             <Button
               component={RouterLink}
               to="/home"
               variant="contained"
               size="large"
               endIcon={<ArrowRight size={18} />}
-              sx={{ px: 3.5, py: 1.35 }}
+              sx={{ px: 3.5, py: 1.35, width: { xs: '100%', sm: 'auto' } }}
             >
               Open Match Centre
             </Button>
@@ -588,6 +588,7 @@ export const LandingPage: React.FC = () => {
                 sx={{
                   px: 3,
                   py: 1.35,
+                  width: { xs: '100%', sm: 'auto' },
                   color: '#FFFFFF',
                   borderColor: 'rgba(255,255,255,0.35)',
                   '&:hover': { borderColor: '#FFFFFF', bgcolor: 'rgba(255,255,255,0.1)' },

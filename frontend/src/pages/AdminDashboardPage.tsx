@@ -26,6 +26,8 @@ import {
   Tabs,
   TextField,
   Typography,
+  useMediaQuery,
+  useTheme,
 } from '@mui/material';
 import {
   ArrowRightLeft,
@@ -51,6 +53,8 @@ const DEFAULT_AUS_PLAYERS =
   'Travis Head, Mitchell Marsh, Steve Smith, Glenn Maxwell, Marcus Stoinis, Tim David, Josh Inglis, Pat Cummins, Mitchell Starc, Adam Zampa, Josh Hazlewood';
 
 export const AdminDashboardPage: React.FC = () => {
+  const theme = useTheme();
+  const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
   const { notify } = useNotification();
   const [tab, setTab] = useState(0);
   const [matches, setMatches] = useState<MatchSummary[]>([]);
@@ -1140,6 +1144,7 @@ export const AdminDashboardPage: React.FC = () => {
         onClose={() => !busy && setWicketDialogOpen(false)}
         maxWidth="sm"
         fullWidth
+        fullScreen={isMobile}
       >
         <DialogTitle sx={{ fontWeight: 800, color: BRAND_COLORS.wicketDark }}>
           Declare Wicket
@@ -1272,11 +1277,20 @@ export const AdminDashboardPage: React.FC = () => {
             </Alert>
           </Stack>
         </DialogContent>
-        <DialogActions sx={{ px: 3, py: 2 }}>
-          <Button onClick={() => setWicketDialogOpen(false)} disabled={busy}>
+        <DialogActions
+          sx={{
+            px: { xs: 2, sm: 3 },
+            py: 2,
+            pb: { xs: 'calc(14px + env(safe-area-inset-bottom))', sm: 2 },
+            flexDirection: { xs: 'column-reverse', sm: 'row' },
+            alignItems: { xs: 'stretch', sm: 'center' },
+            gap: 1,
+          }}
+        >
+          <Button onClick={() => setWicketDialogOpen(false)} disabled={busy} sx={{ width: { xs: '100%', sm: 'auto' }, ml: { xs: '0 !important', sm: 0 } }}>
             Cancel
           </Button>
-          <Button variant="contained" color="error" onClick={handleConfirmWicket} disabled={busy}>
+          <Button variant="contained" color="error" onClick={handleConfirmWicket} disabled={busy} sx={{ width: { xs: '100%', sm: 'auto' }, ml: { xs: '0 !important', sm: 0 } }}>
             {busy ? 'Recording...' : 'Confirm Wicket'}
           </Button>
         </DialogActions>

@@ -430,28 +430,28 @@ export const ProfilePage: React.FC = () => {
     <Stack spacing={3}>
       <Paper variant="outlined" sx={{ p: 3, borderRadius: '16px' }}>
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2.5} alignItems="center" justifyContent="space-between">
-          <Stack direction="row" spacing={2} alignItems="center">
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems="center" sx={{ textAlign: { xs: 'center', sm: 'left' } }}>
             <Avatar sx={{ width: 64, height: 64, bgcolor: BRAND_COLORS.navy, fontSize: '1.5rem', fontWeight: 800 }}>
               {user.username.charAt(0).toUpperCase()}
             </Avatar>
             <Box>
-              <Stack direction="row" spacing={1} alignItems="center">
+              <Stack direction="row" spacing={1} alignItems="center" justifyContent={{ xs: 'center', sm: 'flex-start' }} flexWrap="wrap" useFlexGap>
                 <Typography variant="h5" fontWeight={800}>{user.fullName}</Typography>
                 <Chip size="small" label={user.role} color={user.role.toUpperCase() === 'ADMIN' ? 'warning' : 'primary'} />
               </Stack>
-              <Typography variant="body2" color="text.secondary">
+              <Typography variant="body2" color="text.secondary" sx={{ wordBreak: 'break-word' }}>
                 @{user.username} • {user.email}
               </Typography>
             </Box>
           </Stack>
 
-          <Stack direction="row" spacing={2}>
-            <Box sx={{ textAlign: 'center', px: 2.5, py: 1.5, bgcolor: BRAND_COLORS.greenPale, borderRadius: '12px' }}>
+          <Stack direction="row" spacing={1.5} sx={{ width: { xs: '100%', sm: 'auto' } }}>
+            <Box sx={{ flex: 1, textAlign: 'center', px: { xs: 1.5, sm: 2.5 }, py: 1.5, bgcolor: BRAND_COLORS.greenPale, borderRadius: '12px' }}>
               <Trophy size={18} color={BRAND_COLORS.green} />
               <Typography variant="h5" fontWeight={800} color="primary.main">{user.totalPoints}</Typography>
               <Typography variant="caption" color="text.secondary">Total Points</Typography>
             </Box>
-            <Box sx={{ textAlign: 'center', px: 2.5, py: 1.5, bgcolor: '#F8FAFC', borderRadius: '12px', border: `1px solid ${BRAND_COLORS.border}` }}>
+            <Box sx={{ flex: 1, textAlign: 'center', px: { xs: 1.5, sm: 2.5 }, py: 1.5, bgcolor: '#F8FAFC', borderRadius: '12px', border: `1px solid ${BRAND_COLORS.border}` }}>
               <Typography variant="h5" fontWeight={800}>{exactHits}/{scored.length}</Typography>
               <Typography variant="caption" color="text.secondary">Exact Hits</Typography>
             </Box>

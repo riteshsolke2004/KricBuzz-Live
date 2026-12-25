@@ -11,6 +11,8 @@ import {
   Skeleton,
   Stack,
   Typography,
+  useMediaQuery,
+  useTheme,
 } from '@mui/material';
 import { Clock, ExternalLink, Newspaper, Sparkles, X } from 'lucide-react';
 import { api } from '../services/api';
@@ -66,6 +68,8 @@ interface NewsBriefDialogProps {
 }
 
 export const NewsBriefDialog: React.FC<NewsBriefDialogProps> = ({ article, onClose }) => {
+  const theme = useTheme();
+  const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
   const [brief, setBrief] = useState<string | null>(null);
   const [briefSource, setBriefSource] = useState<string | null>(null);
   const [loadingBrief, setLoadingBrief] = useState(false);
@@ -116,11 +120,12 @@ export const NewsBriefDialog: React.FC<NewsBriefDialogProps> = ({ article, onClo
       onClose={onClose}
       maxWidth="md"
       fullWidth
+      fullScreen={isMobile}
       PaperProps={{
         sx: {
-          borderRadius: '16px',
+          borderRadius: isMobile ? 0 : '16px',
           overflow: 'hidden',
-          maxHeight: '90vh',
+          maxHeight: isMobile ? '100dvh' : '90vh',
         },
       }}
     >
@@ -175,7 +180,8 @@ export const NewsBriefDialog: React.FC<NewsBriefDialogProps> = ({ article, onClo
           spacing={1}
           alignItems="center"
           flexWrap="wrap"
-          sx={{ position: 'absolute', bottom: 14, left: 20, right: 20 }}
+          useFlexGap
+          sx={{ position: 'absolute', bottom: 14, left: { xs: 14, sm: 20 }, right: { xs: 14, sm: 20 } }}
         >
           <Chip
             size="small"
@@ -270,8 +276,19 @@ export const NewsBriefDialog: React.FC<NewsBriefDialogProps> = ({ article, onClo
         </Typography>
       </DialogContent>
 
-      <DialogActions sx={{ px: { xs: 2.5, sm: 3.5 }, py: 2, borderTop: `1px solid ${BRAND_COLORS.border}`, justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
-        <Button onClick={onClose} variant="outlined">
+      <DialogActions
+        sx={{
+          px: { xs: 2, sm: 3.5 },
+          py: 2,
+          pb: { xs: 'calc(14px + env(safe-area-inset-bottom))', sm: 2 },
+          borderTop: `1px solid ${BRAND_COLORS.border}`,
+          flexDirection: { xs: 'column-reverse', sm: 'row' },
+          justifyContent: 'space-between',
+          alignItems: { xs: 'stretch', sm: 'center' },
+          gap: 1,
+        }}
+      >
+        <Button onClick={onClose} variant="outlined" sx={{ width: { xs: '100%', sm: 'auto' }, ml: { xs: '0 !important', sm: 0 } }}>
           Close
         </Button>
         <Button
@@ -281,6 +298,7 @@ export const NewsBriefDialog: React.FC<NewsBriefDialogProps> = ({ article, onClo
           rel="noopener noreferrer"
           variant="contained"
           endIcon={<ExternalLink size={16} />}
+          sx={{ width: { xs: '100%', sm: 'auto' }, ml: { xs: '0 !important', sm: 0 } }}
         >
           Read Full Article
         </Button>

@@ -25,11 +25,11 @@ export const ScorecardTables: React.FC<{
     <Stack spacing={2.5}>
       {/* Batting Table */}
       <Paper variant="outlined" sx={{ borderRadius: 3, overflow: 'hidden' }}>
-        <Box sx={{ px: 2.5, py: 1.5, bgcolor: BRAND_COLORS.navy, color: '#FFF', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <Box sx={{ px: { xs: 1.75, sm: 2.5 }, py: 1.5, bgcolor: BRAND_COLORS.navy, color: '#FFF', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 0.75 }}>
           <Typography variant="subtitle1" fontWeight={700}>
             {innings.battingTeam} Innings
           </Typography>
-          <Typography variant="subtitle1" fontWeight={800} sx={{ color: '#5EEAD4' }}>
+          <Typography variant="subtitle1" fontWeight={800} className="tabular-nums" sx={{ color: '#5EEAD4', whiteSpace: 'nowrap' }}>
             {innings.runs}/{innings.wickets} ({innings.overs} ov)
           </Typography>
         </Box>
@@ -37,13 +37,13 @@ export const ScorecardTables: React.FC<{
           <Table size="small">
             <TableHead>
               <TableRow>
-                <TableCell>Batter</TableCell>
-                <TableCell>Dismissal</TableCell>
-                <TableCell align="right">R</TableCell>
-                <TableCell align="right">B</TableCell>
-                <TableCell align="right">4s</TableCell>
-                <TableCell align="right">6s</TableCell>
-                <TableCell align="right">SR</TableCell>
+                <TableCell sx={{ whiteSpace: 'nowrap' }}>Batter</TableCell>
+                <TableCell sx={{ whiteSpace: 'nowrap' }}>Dismissal</TableCell>
+                <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>R</TableCell>
+                <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>B</TableCell>
+                <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>4s</TableCell>
+                <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>6s</TableCell>
+                <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>SR</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
@@ -128,7 +128,7 @@ export const ScorecardTables: React.FC<{
 
       {/* Bowling Table */}
       <Paper variant="outlined" sx={{ borderRadius: 3, overflow: 'hidden' }}>
-        <Box sx={{ px: 2.5, py: 1.25, borderBottom: `1px solid ${BRAND_COLORS.border}` }}>
+        <Box sx={{ px: { xs: 1.75, sm: 2.5 }, py: 1.25, borderBottom: `1px solid ${BRAND_COLORS.border}` }}>
           <Typography variant="subtitle2" fontWeight={700}>
             {innings.bowlingTeam} Bowling
           </Typography>
@@ -137,14 +137,14 @@ export const ScorecardTables: React.FC<{
           <Table size="small">
             <TableHead>
               <TableRow>
-                <TableCell>Bowler</TableCell>
-                <TableCell align="right">O</TableCell>
-                <TableCell align="right">M</TableCell>
-                <TableCell align="right">R</TableCell>
-                <TableCell align="right">W</TableCell>
-                <TableCell align="right">WD</TableCell>
-                <TableCell align="right">NB</TableCell>
-                <TableCell align="right">Econ</TableCell>
+                <TableCell sx={{ whiteSpace: 'nowrap' }}>Bowler</TableCell>
+                <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>O</TableCell>
+                <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>M</TableCell>
+                <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>R</TableCell>
+                <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>W</TableCell>
+                <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>WD</TableCell>
+                <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>NB</TableCell>
+                <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>Econ</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>

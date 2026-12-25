@@ -154,7 +154,7 @@ export const OverPredictionPanel: React.FC<OverPredictionPanelProps> = ({
             </Stack>
 
             <Box>
-              <Button variant="contained" size="large" onClick={handleSubmit} disabled={submitting}>
+              <Button variant="contained" size="large" onClick={handleSubmit} disabled={submitting} sx={{ width: { xs: '100%', sm: 'auto' } }}>
                 {submitting ? 'Submitting...' : `Lock Prediction (${selected}) for Over ${targetOver}`}
               </Button>
             </Box>
@@ -179,12 +179,12 @@ export const OverPredictionPanel: React.FC<OverPredictionPanelProps> = ({
             <Table size="small">
               <TableHead>
                 <TableRow>
-                  <TableCell>Innings</TableCell>
-                  <TableCell>Over</TableCell>
-                  <TableCell>Predicted</TableCell>
-                  <TableCell>Actual Runs</TableCell>
-                  <TableCell>Status</TableCell>
-                  <TableCell align="right">Points</TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>Innings</TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>Over</TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>Predicted</TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>Actual Runs</TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>Status</TableCell>
+                  <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>Points</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>

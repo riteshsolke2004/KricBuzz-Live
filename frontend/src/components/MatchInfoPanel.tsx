@@ -101,7 +101,7 @@ export const MatchInfoPanel: React.FC<{ match: MatchSummary; scorecard: Scorecar
               >
                 {match.teamA.shortName}
               </Avatar>
-              <Typography variant="subtitle1" fontWeight={800}>{match.teamA.name}</Typography>
+              <Typography variant="subtitle1" fontWeight={800} sx={{ fontSize: { xs: '0.88rem', sm: '1rem' }, wordBreak: 'break-word' }}>{match.teamA.name}</Typography>
               <Typography variant="caption" color="text.secondary">
                 {match.teamA.players?.length || 0} squad players
               </Typography>
@@ -118,7 +118,7 @@ export const MatchInfoPanel: React.FC<{ match: MatchSummary; scorecard: Scorecar
               >
                 {match.teamB.shortName}
               </Avatar>
-              <Typography variant="subtitle1" fontWeight={800}>{match.teamB.name}</Typography>
+              <Typography variant="subtitle1" fontWeight={800} sx={{ fontSize: { xs: '0.88rem', sm: '1rem' }, wordBreak: 'break-word' }}>{match.teamB.name}</Typography>
               <Typography variant="caption" color="text.secondary">
                 {match.teamB.players?.length || 0} squad players
               </Typography>

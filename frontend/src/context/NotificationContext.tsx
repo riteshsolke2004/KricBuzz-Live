@@ -28,6 +28,11 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
         autoHideDuration={4000}
         onClose={() => setOpen(false)}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+        sx={{
+          bottom: { xs: 'calc(84px + env(safe-area-inset-bottom))', sm: 24 },
+          left: { xs: 14, sm: 'auto' },
+          right: { xs: 14, sm: 24 },
+        }}
       >
         <Alert
           onClose={() => setOpen(false)}

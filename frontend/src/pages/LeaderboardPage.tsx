@@ -96,15 +96,18 @@ export const LeaderboardPage: React.FC = () => {
             <ToggleButtonGroup
               size="small"
               exclusive
+              fullWidth
               value={scope}
               onChange={(_, v) => v && setScope(v)}
               sx={{
+                width: { xs: '100%', sm: 'auto' },
                 bgcolor: 'rgba(255,255,255,0.1)',
                 borderRadius: 2.5,
                 '& .MuiToggleButton-root': {
                   color: 'rgba(255,255,255,0.78)',
                   borderColor: 'rgba(255,255,255,0.18)',
                   px: 2,
+                  whiteSpace: 'nowrap',
                   '&.Mui-selected': {
                     bgcolor: BRAND_COLORS.greenLight,
                     color: BRAND_COLORS.navyDark,
@@ -233,12 +236,12 @@ export const LeaderboardPage: React.FC = () => {
             <Table>
               <TableHead>
                 <TableRow>
-                  <TableCell width={80}>Rank</TableCell>
-                  <TableCell>Predictor</TableCell>
-                  <TableCell align="right">Total Points</TableCell>
-                  <TableCell align="right">Predictions</TableCell>
-                  <TableCell align="right">Exact Hits</TableCell>
-                  <TableCell align="right">Accuracy</TableCell>
+                  <TableCell width={70} sx={{ whiteSpace: 'nowrap' }}>Rank</TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>Predictor</TableCell>
+                  <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>Total Points</TableCell>
+                  <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>Predictions</TableCell>
+                  <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>Exact Hits</TableCell>
+                  <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>Accuracy</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
