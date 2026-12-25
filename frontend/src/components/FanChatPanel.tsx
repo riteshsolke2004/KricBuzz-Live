@@ -10,7 +10,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { MessageSquare, Send, ShieldAlert } from 'lucide-react';
+import { MessageSquare, Send, ShieldAlert, X } from 'lucide-react';
 import { Link as RouterLink } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useNotification } from '../context/NotificationContext';
@@ -24,6 +24,7 @@ interface FanChatPanelProps {
   messages: ChatMessage[];
   onMessageSent?: (msg: ChatMessage) => void;
   height?: number | string;
+  onClose?: () => void;
 }
 
 export const FanChatPanel: React.FC<FanChatPanelProps> = ({
@@ -31,6 +32,7 @@ export const FanChatPanel: React.FC<FanChatPanelProps> = ({
   messages,
   onMessageSent,
   height = 420,
+  onClose,
 }) => {
   const { user, isAuthenticated } = useAuth();
   const { notify } = useNotification();
@@ -70,9 +72,25 @@ export const FanChatPanel: React.FC<FanChatPanelProps> = ({
             <MessageSquare size={17} color={BRAND_COLORS.greenLight} />
             <Typography variant="subtitle2" fontWeight={700}>Live Fan Chat</Typography>
           </Stack>
-          <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.68)' }}>
-            Moderated • 5/10s limit
-          </Typography>
+          <Stack direction="row" spacing={1} alignItems="center">
+            <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.68)' }}>
+              Moderated • 5/10s limit
+            </Typography>
+            {onClose && (
+              <IconButton
+                aria-label="Close Live Fan Chat"
+                onClick={onClose}
+                size="small"
+                sx={{
+                  color: '#FFFFFF',
+                  bgcolor: 'rgba(255,255,255,0.12)',
+                  '&:hover': { bgcolor: 'rgba(255,255,255,0.22)' },
+                }}
+              >
+                <X size={16} />
+              </IconButton>
+            )}
+          </Stack>
         </Stack>
       </Box>
 

@@ -2,8 +2,11 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
   Avatar,
+  Badge,
   Box,
   Chip,
+  Drawer,
+  Fab,
   Grid2,
   Paper,
   Skeleton,
@@ -78,6 +81,7 @@ export const MatchCentrePage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<MatchTabKey>('live');
   const [inningsTab, setInningsTab] = useState(0);
+  const [chatDrawerOpen, setChatDrawerOpen] = useState(false);
 
   const [leaders, setLeaders] = useState<LeaderboardEntry[] | null>(null);
   const [leaderError, setLeaderError] = useState(false);
@@ -775,9 +779,15 @@ export const MatchCentrePage: React.FC = () => {
             >
               <Tab value="live" icon={<Radio size={15} />} iconPosition="start" label="Commentary" />
               <Tab value="scorecard" icon={<ClipboardList size={15} />} iconPosition="start" label="Scorecard" />
+              <Tab
+                value="chat"
+                icon={<MessageSquare size={15} />}
+                iconPosition="start"
+                label={chats.length > 0 ? `Chat (${chats.length})` : 'Chat'}
+                sx={{ display: { lg: 'none' } }}
+              />
               <Tab value="predictions" icon={<Target size={15} />} iconPosition="start" label="Predictions" />
               <Tab value="ai" icon={<Bot size={15} />} iconPosition="start" label="Ask the match" />
-              <Tab value="chat" icon={<MessageSquare size={15} />} iconPosition="start" label="Chat" sx={{ display: { lg: 'none' } }} />
               <Tab value="leaders" icon={<Trophy size={15} />} iconPosition="start" label="Leaderboard" />
               <Tab value="overs" icon={<Layers size={15} />} iconPosition="start" label="Overs" />
               <Tab value="charts" icon={<BarChart3 size={15} />} iconPosition="start" label="Analytics" />
@@ -1036,6 +1046,60 @@ export const MatchCentrePage: React.FC = () => {
           </Stack>
         </Grid2>
       </Grid2>
+
+      {/* Mobile Floating Chat Button — always visible on phones/tablets */}
+      {tab !== 'chat' && !chatDrawerOpen && (
+        <Fab
+          color="primary"
+          aria-label="Open Live Fan Chat"
+          onClick={() => setChatDrawerOpen(true)}
+          sx={{
+            display: { xs: 'inline-flex', lg: 'none' },
+            position: 'fixed',
+            right: 18,
+            bottom: 'calc(18px + env(safe-area-inset-bottom))',
+            zIndex: 1200,
+            bgcolor: BRAND_COLORS.green,
+            color: '#FFFFFF',
+            boxShadow: '0 10px 26px rgba(0, 146, 112, 0.42)',
+            '&:hover': { bgcolor: '#00755A' },
+          }}
+        >
+          <Badge
+            badgeContent={chats.length}
+            max={99}
+            color="error"
+            sx={{ '& .MuiBadge-badge': { fontWeight: 800, fontSize: '0.68rem' } }}
+          >
+            <MessageSquare size={22} />
+          </Badge>
+        </Fab>
+      )}
+
+      {/* Mobile Live Fan Chat Bottom Sheet */}
+      <Drawer
+        anchor="bottom"
+        open={chatDrawerOpen}
+        onClose={() => setChatDrawerOpen(false)}
+        sx={{ display: { xs: 'block', lg: 'none' } }}
+        PaperProps={{
+          sx: {
+            borderTopLeftRadius: 18,
+            borderTopRightRadius: 18,
+            maxHeight: '82vh',
+            overflow: 'hidden',
+            pb: 'env(safe-area-inset-bottom)',
+          },
+        }}
+      >
+        <FanChatPanel
+          matchId={scorecard.matchId}
+          messages={chats}
+          onMessageSent={(m) => setChats((prev) => (prev.some((x) => x.id === m.id) ? prev : [...prev, m]))}
+          height="76vh"
+          onClose={() => setChatDrawerOpen(false)}
+        />
+      </Drawer>
     </Stack>
   );
 };
