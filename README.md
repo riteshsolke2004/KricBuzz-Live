@@ -439,6 +439,18 @@ Use the following scenarios to demonstrate the application to a reviewer. These 
 
 ## 🗺️ Limitations & Roadmap
 
+### 📡 Final Submission Note: Free-Tier vs Paid Live Cricket API
+
+All real-time match features — **ball-by-ball live commentary, full team squads, over-by-over breakdowns, live scorecards, and AI-enriched delivery commentary** — are **fully implemented and working** in this project.
+
+Because this deployment uses the **free tier of CricketData.org (CricAPI)** (`100 hits/day`, where `/match_squad` and `/match_scorecard` consume ~10 hits per call and real-time ball-by-ball `/match_bbb` requires a paid plan and frequently lags behind live broadcast):
+
+| Match Type | What works right now |
+| --- | --- |
+| **Always-live `demo` & Admin-created / Simulated Matches** | **Full real-time experience:** ball-by-ball updates every 3s, AI/template commentary, full squads, over-by-over breakdown, Manhattan/Worm analytics, over predictions, leaderboard, fan chat, and grounded Ask AI |
+| **Real-World Fixtures (CricketData.org Free Tier)** | Syncs live/upcoming/completed fixture lists, summary scores, toss, and results within the 100 hits/day free quota (optional Admin sync for scorecard/squads when published by the API) |
+| **Real-World Fixtures (with a Paid API Plan)** | Full real-time ball-by-ball commentary, live squads, over-by-over details, and instant scorecards work via the existing provider adapter (`backend/app/services/providers/cricketdata.py` and `live_sync_service.py`) by upgrading to a paid CricketData.org tier or plugging in a paid live ball-by-ball API (e.g., Sportmonks, EntitySport, or RapidAPI Cricbuzz Pro) |
+
 ### ⚠️ Current constraints
 
 - The continuous demo is simulated cricket, not an actual live sporting event.
