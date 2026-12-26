@@ -262,3 +262,54 @@ def test_sync_quota_dedup_and_admin_guard():
 
             client.portal.call(_cleanup)
             s.mongodb_db, s.cricketdata_api_key, s.cricketdata_daily_budget = orig_db, orig_key, orig_budget
+
+
+def test_cricscore_infers_live_even_when_ms_is_fixture():
+    from app.services.providers.cricketdata import normalize_cricapi_cricscore
+
+    # Real production case from CricketData.org: ms="fixture" despite live score + toss
+    live_despite_fixture = normalize_cricapi_cricscore({
+        "id": "5a984dfc-39ac-4833-9d0b-5b080533c12e",
+        "dateTimeGMT": "2026-12-26T00:00:00",
+        "matchType": "test",
+        "ms": "fixture",
+        "status": "New Zealand opt to bowl",
+        "t1": "Australia [AUS]",
+        "t2": "New Zealand [NZ]",
+        "t1s": "81/3 (29)",
+        "t2s": "",
+        "series": "New Zealand tour of Australia, 2026-27",
+    })
+    assert live_despite_fixture["status"] == "LIVE"
+    assert live_despite_fixture["currentScore"]["runs"] == 81
+    assert live_despite_fixture["currentScore"]["wickets"] == 3
+    assert live_despite_fixture["tossWinner"] == "New Zealand"
+    assert live_despite_fixture["tossDecision"] == "FIELD"
+
+    # Truly unstarted match stays UPCOMING
+    upcoming = normalize_cricapi_cricscore({
+        "id": "fixture-only-1",
+        "dateTimeGMT": "2026-12-27T13:30:00",
+        "matchType": "t20",
+        "ms": "fixture",
+        "status": "Match starts at Dec 27, 13:30 GMT",
+        "t1": "India [IND]",
+        "t2": "Sri Lanka [SL]",
+        "t1s": "",
+        "t2s": "",
+    })
+    assert upcoming["status"] == "UPCOMING"
+
+    # Completed wording overrides stale ms="fixture"
+    done = normalize_cricapi_cricscore({
+        "id": "result-override-1",
+        "dateTimeGMT": "2026-12-25T13:30:00",
+        "matchType": "odi",
+        "ms": "fixture",
+        "status": "Goa won by 4 runs",
+        "t1": "Goa [GOA]",
+        "t2": "Maharashtra [MAH]",
+        "t1s": "265/10 (49.4)",
+        "t2s": "261/10 (50)",
+    })
+    assert done["status"] == "COMPLETED"

@@ -198,11 +198,29 @@ def normalize_cricapi_cricscore(raw: Dict[str, Any]) -> Dict[str, Any]:
         "players": [],
     }
 
+    t1_score = _parse_cricscore_score(raw.get("t1s"))
+    t2_score = _parse_cricscore_score(raw.get("t2s"))
+    status_text = (raw.get("status") or "").strip()
+    st_low = status_text.lower()
+
     match_format, total_overs = _map_format(raw.get("matchType"))
     ms = (raw.get("ms") or "").strip().lower()
-    if ms == "result":
+    result_markers = (" won by ", "match tied", "match drawn", "no result", "abandoned")
+    live_markers = (
+        "opt to bat", "opt to bowl", "opt to field",
+        "opted to ", "elected to ", "chose to ",
+        "need ", "trail by", "lead by", "innings break",
+        "stumps", "lunch", "tea", "bad light",
+        "rain delay", "delayed", "day 1", "day 2", "day 3", "day 4", "day 5",
+    )
+    if ms == "result" or any(m in st_low for m in result_markers):
         status = "COMPLETED"
-    elif ms == "live":
+    elif (
+        ms == "live"
+        or t1_score is not None
+        or t2_score is not None
+        or any(m in st_low for m in live_markers)
+    ):
         status = "LIVE"
     else:
         status = "UPCOMING"
@@ -216,9 +234,6 @@ def normalize_cricapi_cricscore(raw: Dict[str, Any]) -> Dict[str, Any]:
             scheduled_at = parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
         except Exception:
             scheduled_at = datetime.now(timezone.utc)
-
-    t1_score = _parse_cricscore_score(raw.get("t1s"))
-    t2_score = _parse_cricscore_score(raw.get("t2s"))
 
     innings_summary: Dict[str, Dict[str, Any]] = {}
     innings_order: List[Tuple[str, Dict[str, Any]]] = []
@@ -278,7 +293,6 @@ def normalize_cricapi_cricscore(raw: Dict[str, Any]) -> Dict[str, Any]:
 
     series = (raw.get("series") or "").strip()
     title = f"{t1_name} vs {t2_name}" + (f", {series}" if series else "")
-    status_text = (raw.get("status") or "").strip()
 
     toss_winner, toss_decision = _parse_toss_from_status(status_text, t1_name, t2_name)
     winner = None
@@ -349,9 +363,11 @@ def normalize_cricapi_match(raw: Dict[str, Any]) -> Dict[str, Any]:
     match_format, total_overs = _map_format(raw.get("matchType"))
     started = bool(raw.get("matchStarted"))
     ended = bool(raw.get("matchEnded"))
-    if ended:
+    raw_scores = raw.get("score") or []
+    st_low = (raw.get("status") or "").strip().lower()
+    if ended or any(m in st_low for m in (" won by ", "match tied", "match drawn", "no result", "abandoned")):
         status = "COMPLETED"
-    elif started:
+    elif started or len(raw_scores) > 0 or "opt to " in st_low or "elected to " in st_low:
         status = "LIVE"
     else:
         status = "UPCOMING"

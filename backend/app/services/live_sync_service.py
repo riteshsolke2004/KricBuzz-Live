@@ -104,9 +104,17 @@ async def sync_current_matches(
         is_softball = 1 if "softball" in series else 0
         if used_cricscore:
             ms = (raw.get("ms") or "").lower()
-            st_rank = 0 if ms == "live" else (1 if ms == "fixture" else 2)
+            has_score = bool((raw.get("t1s") or "").strip() or (raw.get("t2s") or "").strip())
+            st_low = (raw.get("status") or "").lower()
+            if ms == "result" or " won by " in st_low:
+                st_rank = 2
+            elif ms == "live" or has_score or "opt to " in st_low or "elected to " in st_low:
+                st_rank = 0
+            else:
+                st_rank = 1
         else:
-            st_rank = 0 if (raw.get("matchStarted") and not raw.get("matchEnded")) else (1 if not raw.get("matchStarted") else 2)
+            has_score = bool(raw.get("score"))
+            st_rank = 0 if ((raw.get("matchStarted") or has_score) and not raw.get("matchEnded")) else (1 if not raw.get("matchStarted") else 2)
         dt_str = str(raw.get("dateTimeGMT") or "")
         return (is_softball, st_rank, dt_str if st_rank == 1 else "")
 
